@@ -1,6 +1,7 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
 type Stored = { key: string; files: File[]; savedAt: number };
+const EMPTY_FILES: File[] = [];
 let database: Promise<IDBDatabase> | undefined;
 function open() {
   if (!database) database = new Promise((resolve, reject) => {
@@ -30,17 +31,19 @@ async function write(key: string, files: File[]) {
 }
 /** A draft belongs to one actor/task/status; survives a card remount or page reload. */
 export function usePhotoDraft(key: string) {
-  const [files, setFiles] = useState<File[]>([]), [ready, setReady] = useState(false), [warning, setWarning] = useState('');
-  const loaded = useRef<string | null>(null), writes = useRef(Promise.resolve());
+  const [draft, setDraft] = useState<{ key: string; files: File[] } | null>(null), [warning, setWarning] = useState('');
+  const writes = useRef(Promise.resolve());
+  const files = draft?.key === key ? draft.files : EMPTY_FILES, ready = draft?.key === key;
+  const setFiles = useCallback((action: SetStateAction<File[]>) => setDraft(old => ({ key, files: typeof action === 'function' ? action(old?.key === key ? old.files : EMPTY_FILES) : action })), [key]);
   useEffect(() => {
-    let active = true; loaded.current = null; setReady(false); setFiles([]);
+    let active = true;
     void read(key).then(restored => {
-      if (active) { setFiles(restored); loaded.current = key; setReady(true); }
-    }).catch(() => { if (active) { loaded.current = key; setReady(true); setWarning('Trình duyệt không lưu được bản nháp. Hãy giữ trang mở tới khi gửi thành công.'); } });
+      if (active) setFiles(restored);
+    }).catch(() => { if (active) { setFiles([]); setWarning('Trình duyệt không lưu được bản nháp. Hãy giữ trang mở tới khi gửi thành công.'); } });
     return () => { active = false; };
-  }, [key]);
+  }, [key, setFiles]);
   useEffect(() => {
-    if (!ready || loaded.current !== key) return;
+    if (!ready) return;
     writes.current = writes.current.then(() => write(key, files)).catch(() => setWarning('Không lưu được bản nháp ảnh trên thiết bị.'));
   }, [files, ready, key]);
   async function clear() {
@@ -48,5 +51,6 @@ export function usePhotoDraft(key: string) {
     writes.current = writes.current.then(() => write(key, []));
     try { await writes.current; } catch { setWarning('Không xóa được bản nháp đã gửi.'); }
   }
+  // Never expose the previous task/status draft while the new key is loading.
   return { files, setFiles, ready, warning, clear };
 }

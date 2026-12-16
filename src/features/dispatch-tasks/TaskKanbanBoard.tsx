@@ -6,9 +6,8 @@ import { TaskProofAction } from './TaskProofAction';
 import type { UserRole } from '@/domain/task/taskStateMachine';
 
 const time = (value?: string | null) => value ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' }).format(new Date(value)) : '—';
-const refresh = () => { window.dispatchEvent(new Event('dispatch-tasks-refresh')); };
 
-export function TaskKanbanBoard({ tasks, scope, actor, onTaskChanged = refresh }: { tasks: KanbanTask[]; scope: 'di_chuyen' | 'auxiliary'; actor: { userId: string; role: UserRole; fullName: string } | null; onTaskChanged?: () => void | Promise<void> }) {
+export function TaskKanbanBoard({ tasks, scope, actor, onTaskChanged }: { tasks: KanbanTask[]; scope: 'di_chuyen' | 'auxiliary'; actor: { userId: string; role: UserRole; fullName: string } | null; onTaskChanged?: () => void | Promise<void> }) {
   const [now, setNow] = useState(() => new Date());
   const [movementMode, setMovementMode] = useState<'di_doi' | 'dau_tram'>('di_doi');
   useEffect(() => { const id = setInterval(() => setNow(new Date()), 30000); return () => clearInterval(id); }, []);

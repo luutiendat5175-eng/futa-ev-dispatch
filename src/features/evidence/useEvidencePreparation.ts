@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { prepareEvidencePhoto } from './prepareEvidencePhotos';
 type Prepared = { prepared: File[]; position: GeolocationPosition };
 /** Start GPS/compression as soon as photos are selected, reuse on confirmation. */
-export function useEvidencePreparation(files: File[], personName: string, subject: string) {
+export function useEvidencePreparation(files: File[], personName: string, subject: string, autoPrepare = true) {
   const job = useRef<{ files: File[]; key: string; value: Promise<Prepared> } | null>(null);
   const photoCache = useRef(new WeakMap<File, { key: string; value: Promise<File> }>());
   const gps = useRef<Promise<GeolocationPosition> | null>(null);
@@ -42,9 +42,10 @@ export function useEvidencePreparation(files: File[], personName: string, subjec
   useEffect(() => {
     let current = true;
     if (!files.length) { setNotice(''); job.current = null; gps.current = null; photoCache.current = new WeakMap(); return; }
+    if (!autoPrepare) return;
     setNotice('Đang chuẩn bị ảnh…');
     void getPrepared().then(() => { if (current) setNotice(`Đã tối ưu ${files.length} ảnh · tối đa 200 KB/ảnh`); }, error => { if (current) setNotice(error.message); });
     return () => { current = false; };
-  }, [files, getPrepared]);
+  }, [files, getPrepared, autoPrepare]);
   return { getPrepared, preparationNotice: notice };
 }

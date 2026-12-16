@@ -7,6 +7,7 @@ import { MAX_EVIDENCE_PHOTOS } from '@/features/evidence/photoLimits';
 import { canPerform } from '@/shared/permissions/permissionMatrix';
 import { usePhotoDraft } from '@/features/evidence/usePhotoDraft';
 import { PhotoPreview } from '@/features/evidence/PhotoPreview';
+import { useEarlyPhotoUpload } from '@/features/evidence/useEarlyPhotoUpload';
 const NEXT: Record<string, { status: string; label: string }> = {
   chua_sac: { status: 'nhan_xe_dau_ben', label: 'Nhận xe' }, nhan_xe_dau_ben: { status: 'giao_tram_sac', label: 'Giao trạm sạc' },
   giao_tram_sac: { status: 'nhan_tram_sac', label: 'Nhận xe trạm sạc' }, nhan_tram_sac: { status: 'hoan_thanh', label: 'Trả xe' }, giao_dau_ben: { status: 'hoan_thanh', label: 'Hoàn tất trả xe' },
@@ -22,7 +23,8 @@ export function TaskProofAction({ taskId, status, assignedUserId, actor, vehicle
   const next = NEXT[status], driver = actor?.role === 'lai_xe', mine = actor && assignedUserId === actor.userId;
   const canProcess = driver && next && (mine || status === 'giao_tram_sac' || (status === 'chua_sac' && !assignedUserId));
   const canRollback = actor && canPerform(actor.role, 'rollback_trang_thai');
-  const { getPrepared, preparationNotice } = useEvidencePreparation(files, actor?.fullName ?? 'Nhân viên', `Xe ${vehiclePlate ?? '—'}`);
+  const { getPrepared } = useEvidencePreparation(files, actor?.fullName ?? 'Nhân viên', `Xe ${vehiclePlate ?? '—'}`, false);
+  const early = useEarlyPhotoUpload(`${actor?.userId ?? 'anonymous'}:${taskId}:${status}`, taskId, status, files, getPrepared);
   useEffect(() => { setRollback(status); setMessage(null); setPhotos(startPhotoPicker); }, [status, startPhotoPicker]);
   useEffect(() => { if (autoOpenCamera && photos && ready) { const t = window.setTimeout(() => camera.current?.click(), 0); return () => clearTimeout(t); } }, [autoOpenCamera, photos, ready]);
   function add(selected: FileList | null) {
@@ -38,16 +40,17 @@ export function TaskProofAction({ taskId, status, assignedUserId, actor, vehicle
     if (lock.current || !files.length || !next) return;
     lock.current = true; setBusy(true); setMessage('Đang chuẩn bị và tải ảnh…');
     try {
-      const { prepared, position } = await getPrepared();
-      setMessage('Đang tải ảnh lên Drive và xác nhận thao tác…');
-      const body = new FormData(); prepared.forEach(file => body.append('photos', file, file.name)); body.set('nextStatus', next.status);
-      body.set('latitude', String(position.coords.latitude)); body.set('longitude', String(position.coords.longitude)); body.set('accuracy', String(position.coords.accuracy));
-      const response = await authFetch(`/api/v1/tasks/${taskId}/transition`, { method: 'POST', body });
+      const uploadIds = [...new Set(await early.ensureUploaded())], requestId = await early.getRequestId(uploadIds);
+      setMessage('Ảnh đã tải xong. Đang xác nhận thao tác…');
+      const response = await authFetch(`/api/v1/tasks/${taskId}/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedStatus: status, nextStatus: next.status, uploadIds, requestId }) });
       const data = await response.json();
       if (!response.ok) {
+        if (data.error?.code === 'PHOTO_NOT_READY') await early.forgetStaleReceipts();
+        if (data.error?.code === 'STATE_CHANGED') window.dispatchEvent(new Event('dispatch-tasks-refresh'));
         throw new Error(data.error?.message ?? 'Không thể xác nhận thao tác.');
       }
       await clear(); setPhotos(false); setMessage(`Đã ghi nhận · ${data.photoCount} ảnh đã lưu Drive.`);
+      if (data.task) window.dispatchEvent(new CustomEvent('dispatch-task-updated', { detail: { task: data.task } }));
       void Promise.resolve(onSuccess?.()).catch(() => setMessage('Đã lưu ảnh và thao tác. Hãy tải lại danh sách để xem cập nhật.'));
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Chưa lưu được ảnh, hãy thử lại.'); }
     finally { lock.current = false; setBusy(false); }
@@ -57,6 +60,7 @@ export function TaskProofAction({ taskId, status, assignedUserId, actor, vehicle
     try {
       const response = await authFetch(`/api/v1/tasks/${taskId}/rollback`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targetStatus: rollback }) });
       const data = await response.json(); setMessage(response.ok ? 'Đã rollback, giữ nguyên ảnh và lịch sử.' : data.error?.message); await onSuccess?.();
+      if (response.ok) window.dispatchEvent(new Event('dispatch-tasks-refresh'));
     } finally { setBusy(false); }
   }
   if (!actor) return <span className="task-note">Đang xác minh phiên…</span>;
@@ -67,7 +71,8 @@ export function TaskProofAction({ taskId, status, assignedUserId, actor, vehicle
       <div className="photo-actions"><button type="button" disabled={busy || !ready} onClick={() => camera.current?.click()}>Chụp ảnh</button><button type="button" disabled={busy || !ready} onClick={() => upload.current?.click()}>Chọn / tải ảnh</button></div>
       <div className="photo-list">{files.map((file, i) => <span key={`${file.name}-${i}`}><PhotoPreview file={file} /><span>{file.name}</span><button type="button" aria-label={`Bỏ ảnh ${i + 1}`} disabled={busy} onClick={() => setFiles(old => old.filter((_, n) => n !== i))}>×</button></span>)}</div>
       {warning && <span className="task-note">{warning}</span>}
-      <span className="task-note" aria-live="polite">{preparationNotice}</span>
+      <span className="task-note" aria-live="polite">{early.notice}</span>
+      {early.error && <span role="alert" className="task-note">{early.error}</span>}
       <button type="button" className="task-button task-button-primary" disabled={!files.length || busy || !ready} onClick={() => void submit()}>{busy ? 'Đang lưu…' : `${next.label} (${files.length} ảnh)`}</button>
     </div> : <button type="button" className="task-button task-button-primary" disabled={busy || !ready} onClick={() => setPhotos(true)}>{next.label}</button>)}
     {canRollback && <div className="rollback-box"><select disabled={busy} value={rollback} onChange={e => setRollback(e.target.value)}>{ROLLBACK.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><button className="task-button" disabled={busy || rollback === status} onClick={() => void doRollback()}>Rollback</button></div>}

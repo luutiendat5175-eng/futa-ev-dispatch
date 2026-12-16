@@ -126,6 +126,34 @@ export async function initializeDriveRoot() {
   return inspectDrive();
 }
 export type UploadedPhoto = { id: string; size: string; mimeType: string; folderPath: string };
+export async function generateDriveFileId() {
+  const token = await accessToken();
+  const response = await fetch(`${api}/files/generateIds?count=1&space=drive&type=files`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(12_000) });
+  const body = await response.json();
+  if (!response.ok || !body.ids?.[0]) throw new Error(`GOOGLE_DRIVE_UPLOAD_FAILED:${response.status}`);
+  return body.ids[0] as string;
+}
+/** The Drive ID is reserved durably before upload, so an interrupted request can recover the same file. */
+export async function uploadReservedPhoto(input: { fileId: string; uploadId: string; actorId: string; taskId: string; plate: string; status: string; photo: File; recover: boolean }): Promise<UploadedPhoto> {
+  const token = await accessToken();
+  const existing = async (): Promise<UploadedPhoto | null> => {
+    const response = await fetch(`${api}/files/${encodeURIComponent(input.fileId)}?supportsAllDrives=true&fields=id,size,mimeType,appProperties,trashed`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(12_000) });
+    if (response.status === 404) return null;
+    const data = await response.json();
+    if (!response.ok || data.id !== input.fileId || data.trashed || data.appProperties?.uploadId !== input.uploadId || data.appProperties?.actorId !== input.actorId || data.appProperties?.taskId !== input.taskId || data.appProperties?.status !== input.status || !['image/jpeg', 'image/webp'].includes(data.mimeType) || !Number.isInteger(Number(data.size)) || Number(data.size) < 1 || Number(data.size) > MAX_EVIDENCE_BYTES) throw new Error(`GOOGLE_DRIVE_UPLOAD_FAILED:${response.status}`);
+    return { id: data.id, size: data.size, mimeType: data.mimeType, folderPath: data.appProperties.folderPath ?? '' };
+  };
+  if (input.recover) { const found = await existing(); if (found) return found; }
+  const dest = await destination(token, input.plate), boundary = `futa_${crypto.randomUUID()}`;
+  const metadata = { id: input.fileId, name: `${Date.now()}_${dest.plate}_${safe(input.status)}_${input.uploadId}.${input.photo.type === 'image/jpeg' ? 'jpg' : 'webp'}`, parents: [dest.id],
+    appProperties: { uploadId: input.uploadId, actorId: input.actorId, taskId: input.taskId, status: input.status, folderPath: dest.path } };
+  const body = new Blob([`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${input.photo.type}\r\n\r\n`, input.photo, `\r\n--${boundary}--\r\n`]);
+  const response = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,size,mimeType', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': `multipart/related; boundary=${boundary}` }, body, signal: AbortSignal.timeout(25_000) });
+  if (response.status === 409) { const found = await existing(); if (found) return found; }
+  const data = await response.json();
+  if (!response.ok || data.id !== input.fileId || Number(data.size) !== input.photo.size) throw new Error(`GOOGLE_DRIVE_UPLOAD_FAILED:${data.error?.errors?.[0]?.reason ?? response.status}`);
+  return { id: data.id, size: data.size, mimeType: data.mimeType, folderPath: dest.path };
+}
 export async function uploadTaskPhotos(input: { taskId: string; plate: string; status: string; photos: File[] }): Promise<UploadedPhoto[]> {
   const token = await accessToken(), dest = await destination(token, input.plate), result: UploadedPhoto[] = [];
   for (let i = 0; i < input.photos.length; i += 2) {

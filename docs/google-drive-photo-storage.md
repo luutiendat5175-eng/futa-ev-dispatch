@@ -1,5 +1,7 @@
 # Lưu ảnh Google Drive bằng Gmail OAuth
 
+Luồng tải ảnh sớm và xác nhận từ 16/12/2026 được mô tả tại [Hướng dẫn triển khai và kiểm thử](early-photo-rollout.md). Hướng dẫn đó thay thế phần gửi ảnh cùng yêu cầu chuyển trạng thái bên dưới cho giao diện mới; endpoint cũ vẫn giữ để tương thích.
+
 Ảnh vẫn được chỉ mục trong Supabase. Drive chỉ lưu tệp; không lưu URL công khai trong database.
 
 ## Chuẩn bị một lần

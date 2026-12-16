@@ -1,0 +1,11 @@
+export function earlyProofError(message: string, code?: string) {
+  if (code === 'PGRST202' || code === '42P01' || code === '42883') return { code: 'MIGRATION_REQUIRED', message: 'Admin cần chạy migration 202612160002 để kích hoạt tải ảnh sớm.', status: 503 };
+  if (message.includes('TASK_INVALID_TRANSITION')) return { code: 'STATE_CHANGED', message: 'Xe đã đổi trạng thái trên thiết bị khác. Ảnh được giữ để đối soát; hãy đồng bộ lại danh sách.', status: 409 };
+  if (message.includes('TASK_NOT_FOUND')) return { code: 'STATE_CHANGED', message: 'Task không còn trong kế hoạch. Ảnh đã tải vẫn được giữ để đối soát; hãy đồng bộ lại danh sách.', status: 409 };
+  if (message.includes('EMPLOYEE_ACTIVE_TASK')) return { code: 'EMPLOYEE_ACTIVE_TASK', message: 'Hãy giao/trả xe đang di chuyển trước khi nhận xe khác.', status: 409 };
+  if (message.includes('ATTENDANCE_REQUIRED')) return { code: 'ATTENDANCE_REQUIRED', message: 'Bạn cần chấm công vào ca.', status: 403 };
+  if (message.includes('TASK_ACTION_FORBIDDEN')) return { code: 'FORBIDDEN', message: 'Bạn không có quyền thao tác xe này.', status: 403 };
+  if (message.includes('PHOTO_NOT_READY')) return { code: 'PHOTO_NOT_READY', message: 'Ảnh chưa tải xong hoặc không thuộc thao tác này. Hãy kiểm tra và thử lại.', status: 409 };
+  if (message.includes('IDEMPOTENCY_CONFLICT')) return { code: 'IDEMPOTENCY_CONFLICT', message: 'Mã xác nhận đã được dùng với nội dung khác. Hãy đồng bộ trạng thái trước khi thử lại.', status: 409 };
+  return { code: 'PROOF_FAILED', message: 'Chưa xác nhận được thao tác. Ảnh đã chọn vẫn được giữ, hãy thử lại.', status: 503 };
+}

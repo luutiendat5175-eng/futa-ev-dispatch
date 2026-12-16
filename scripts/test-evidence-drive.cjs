@@ -47,6 +47,7 @@ async function compression() {
 }
 async function drive() {
   const mappings = new Map(); let tokenCalls = 0, folders = 0, uploads = 0, tokenError = null;
+  const reservedFiles = new Map(); let loseResponse = false, hideOnce = false;
   const db = { from() { return {
     select() { return { eq(_field, key) { return { maybeSingle: async () => ({ data: mappings.has(key) ? { folder_id: mappings.get(key) } : null }), single: async () => ({ data: { folder_id: mappings.get(key) } }) }; } }; },
     async upsert(row) { if (!mappings.has(row.path)) mappings.set(row.path, row.folder_id); return {}; },
@@ -68,7 +69,21 @@ async function drive() {
     if (url.includes('uploadType=multipart')) {
       uploads++; assert.match(init.headers['Content-Type'], /^multipart\/related; boundary=/);
       const content = await init.body.text(); assert.match(content, /Content-Type: application\/json/); assert.match(content, /Content-Type: image\/webp/);
+      const metadata = JSON.parse(content.match(/\r\n\r\n(\{[^\r\n]+\})\r\n/)[1]);
+      if (metadata.id) {
+        if (reservedFiles.has(metadata.id)) return Response.json({}, { status: 409 });
+        const data = { id: metadata.id, size: '100', mimeType: 'image/webp', appProperties: metadata.appProperties };
+        reservedFiles.set(metadata.id, data);
+        if (loseResponse) { loseResponse = false; throw new TypeError('simulated lost Google response'); }
+        return Response.json(data);
+      }
       return Response.json({ id: `file-${uploads}`, size: '100', mimeType: 'image/webp' });
+    }
+    if (url.includes('/files/generateIds')) return Response.json({ ids: ['reserved-test-file'] });
+    if (!init.method && url.includes('/files/')) {
+      const id = decodeURIComponent(new URL(url).pathname.split('/').at(-1));
+      if (hideOnce) { hideOnce = false; return Response.json({}, { status: 404 }); }
+      return reservedFiles.has(id) ? Response.json(reservedFiles.get(id)) : Response.json({}, { status: 404 });
     }
     folders++; return Response.json({ id: `folder-${folders}` });
   };
@@ -77,6 +92,17 @@ async function drive() {
     const input = { taskId: 'task', plate: '50E12345', status: 'giao_tram_sac', photos: [photo, photo, photo, photo, photo] };
     const first = await mod.exports.uploadTaskPhotos(input), second = await mod.exports.uploadTaskPhotos({ ...input, photos: [photo] });
     assert.equal(first.length, 5); assert.equal(second.length, 1); assert.equal(tokenCalls, 1); assert.equal(folders, 3); assert.equal(uploads, 6);
+    const reserved = { fileId: await mod.exports.generateDriveFileId(), uploadId: 'upload-test', actorId: 'actor-test', taskId: 'task-test', plate: '50E12345', status: 'chua_sac', photo, recover: false };
+    loseResponse = true;
+    await assert.rejects(mod.exports.uploadReservedPhoto(reserved), /lost Google response/);
+    const uploadedBeforeRecovery = uploads;
+    const recovered = await mod.exports.uploadReservedPhoto({ ...reserved, recover: true });
+    assert.equal(recovered.id, reserved.fileId);
+    assert.equal(uploads, uploadedBeforeRecovery, 'Recover an uploaded file without uploading its bytes again');
+    hideOnce = true;
+    assert.equal((await mod.exports.uploadReservedPhoto({ ...reserved, recover: true })).id, reserved.fileId, 'HTTP 409 must resolve the existing file');
+    assert.equal(reservedFiles.size, 1, 'Interrupted/retried uploads must create one file');
+    await assert.rejects(mod.exports.uploadReservedPhoto({ ...reserved, actorId: 'another-actor', recover: true }), /UPLOAD_FAILED/);
     assert.equal(mod.exports.driveErrorMessage(new Error('GOOGLE_DRIVE_FOLDER_FAILED:404')).code, 'DRIVE_PERMISSION_FAILED');
     assert.equal(mod.exports.driveErrorMessage(new Error('GOOGLE_DRIVE_AUTH_FAILED:invalid_grant')).code, 'DRIVE_TOKEN_INVALID');
     assert.equal(mod.exports.driveErrorMessage(new Error('GOOGLE_DRIVE_AUTH_FAILED:invalid_client')).code, 'DRIVE_CLIENT_INVALID');
@@ -96,6 +122,7 @@ async function drive() {
     tokenError = null;
     assert.equal(await mod.exports.accessToken(true), 'fake-token', 'Explicit recheck must recover after authorization is repaired');
     console.log('PASS Drive: correct multipart, one OAuth exchange and three folder resolutions reused across 6 uploads');
+    console.log('PASS reserved Drive IDs: recovery after lost response, HTTP 409 retry, ownership validation, no duplicate file');
     console.log('PASS OAuth: trims configuration, forced recheck detects revoked token, negative cache, invalid client classification, recovery');
   } finally { global.fetch = savedFetch; keys.forEach((key, i) => oldEnv[i] === undefined ? delete process.env[key] : process.env[key] = oldEnv[i]); }
 }
