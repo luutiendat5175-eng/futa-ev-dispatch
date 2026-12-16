@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
-import { uploadTaskPhotos } from '@/infrastructure/google-drive/server';
+import { uploadTaskPhotos, driveErrorMessage } from '@/infrastructure/google-drive/server';
 import { MAX_EVIDENCE_BYTES, MAX_EVIDENCE_PHOTOS } from '@/features/evidence/photoLimits';
 export const maxDuration = 60;
 const fail = (code: string, message: string, status: number) => NextResponse.json({ error: { code, message } }, { status });
@@ -47,6 +47,7 @@ export async function POST(request: Request, context: { params: Promise<{ taskId
   } catch (error) {
     if (error instanceof UnauthenticatedError) return fail('UNAUTHENTICATED', 'Vui lòng đăng nhập lại.', 401);
     console.error('Drive proof upload failed', { reason: error instanceof Error ? error.message : 'unknown' });
-    return fail('UPLOAD_FAILED', 'Chưa lưu được ảnh. Hãy giữ ảnh đã chọn và thử lại. Trạng thái xe chưa được xác nhận.', 502);
+    const detail = driveErrorMessage(error);
+    return fail(detail.code, detail.message, 502);
   }
 }

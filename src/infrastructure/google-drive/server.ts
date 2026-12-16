@@ -56,12 +56,48 @@ async function folder(token: string, path: string, parent: string, name: string)
   return pending;
 }
 async function destination(token: string, plateValue: string) {
-  const root = config().root, plate = safe(plateValue), parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit' }).formatToParts(new Date()),
+  const root = await resolvedRoot(), plate = safe(plateValue), parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit' }).formatToParts(new Date()),
     year = parts.find(p => p.type === 'year')!.value, month = parts.find(p => p.type === 'month')!.value;
   const y = await folder(token, `${root}/${year}`, root, year);
   const m = await folder(token, `${root}/${year}/${month}`, y, month);
   const id = await folder(token, `${root}/${year}/${month}/${plate}`, m, plate);
   return { id, plate, path: `${year}/${month}/${plate}` };
+}
+async function resolvedRoot() {
+  const configured = config().root;
+  const { data, error } = await createServiceRoleClient().from('drive_folders').select('folder_id').eq('path', `app-root:${configured}`).maybeSingle();
+  if (error) throw new Error('GOOGLE_DRIVE_INDEX_FAILED');
+  return (data?.folder_id as string | undefined) ?? configured;
+}
+export function driveErrorMessage(error: unknown) {
+  const reason = error instanceof Error ? error.message : '';
+  if (reason.includes('NOT_CONFIGURED')) return { code: 'DRIVE_NOT_CONFIGURED', message: 'Máy chủ thiếu cấu hình Google Drive. Admin mở mục Lưu trữ ảnh để kiểm tra.' };
+  if (reason.includes('AUTH_FAILED')) return { code: 'DRIVE_AUTH_FAILED', message: 'Kết nối Gmail hết hiệu lực hoặc cấu hình OAuth chưa đúng. Admin cần kết nối lại Google Drive.' };
+  if (reason.includes('INDEX_FAILED')) return { code: 'DRIVE_INDEX_FAILED', message: 'Không truy cập được chỉ mục thư mục Drive. Admin cần kiểm tra migration và cấu hình Supabase.' };
+  if (reason.includes('storageQuotaExceeded')) return { code: 'DRIVE_FULL', message: 'Google Drive đã hết dung lượng. Admin cần giải phóng hoặc nâng cấp bộ nhớ.' };
+  if (reason.includes('404') || reason.includes('notFound') || reason.includes('insufficient') || reason.includes('403')) return { code: 'DRIVE_PERMISSION_FAILED', message: 'Ứng dụng chưa có quyền ghi thư mục Google Drive. Admin mở mục Lưu trữ ảnh để kiểm tra hoặc tạo thư mục do ứng dụng quản lý.' };
+  if (reason.includes('Timeout') || reason.includes('timeout') || (error instanceof Error && error.name === 'TimeoutError')) return { code: 'DRIVE_TIMEOUT', message: 'Google Drive phản hồi quá chậm. Ảnh đã chọn vẫn được giữ, hãy thử lại.' };
+  return { code: 'DRIVE_UPLOAD_FAILED', message: 'Chưa tải được ảnh lên Google Drive. Ảnh đã chọn vẫn được giữ; admin có thể kiểm tra tại mục Lưu trữ ảnh.' };
+}
+export async function inspectDrive() {
+  const token = await accessToken(), root = await resolvedRoot();
+  const r = await fetch(`${api}/files/${encodeURIComponent(root)}?fields=id,name,mimeType,trashed,capabilities(canAddChildren)&supportsAllDrives=true`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(12_000) });
+  const b = await r.json();
+  if (!r.ok) throw new Error(`GOOGLE_DRIVE_ROOT_FAILED:${b.error?.errors?.[0]?.reason ?? r.status}`);
+  if (b.trashed || b.mimeType !== 'application/vnd.google-apps.folder' || !b.capabilities?.canAddChildren) throw new Error('GOOGLE_DRIVE_ROOT_FAILED:403');
+  return { name: b.name as string, folderId: root, link: `https://drive.google.com/drive/folders/${encodeURIComponent(root)}` };
+}
+/** Admin explicitly creates an app-owned folder, accessible with drive.file. */
+export async function initializeDriveRoot() {
+  const token = await accessToken(), db = createServiceRoleClient(), configured = config().root;
+  const r = await fetch(`${api}/files?fields=id&supportsAllDrives=true`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'DieuPhoiXe-App', mimeType: 'application/vnd.google-apps.folder', appProperties: { app: 'futa-ev-dispatch', kind: 'photo-root' } }), signal: AbortSignal.timeout(15_000) });
+  const b = await r.json();
+  if (!r.ok || !b.id) throw new Error(`GOOGLE_DRIVE_ROOT_FAILED:${b.error?.errors?.[0]?.reason ?? r.status}`);
+  const saved = await db.from('drive_folders').upsert({ path: `app-root:${configured}`, folder_id: b.id }, { onConflict: 'path' });
+  if (saved.error) throw new Error('GOOGLE_DRIVE_INDEX_FAILED');
+  folderRequests.clear();
+  return inspectDrive();
 }
 export type UploadedPhoto = { id: string; size: string; mimeType: string; folderPath: string };
 export async function uploadTaskPhotos(input: { taskId: string; plate: string; status: string; photos: File[] }): Promise<UploadedPhoto[]> {

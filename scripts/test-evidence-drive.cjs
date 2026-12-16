@@ -59,6 +59,10 @@ async function drive() {
     const input = { taskId: 'task', plate: '50E12345', status: 'giao_tram_sac', photos: [photo, photo, photo, photo, photo] };
     const first = await mod.exports.uploadTaskPhotos(input), second = await mod.exports.uploadTaskPhotos({ ...input, photos: [photo] });
     assert.equal(first.length, 5); assert.equal(second.length, 1); assert.equal(tokenCalls, 1); assert.equal(folders, 3); assert.equal(uploads, 6);
+    assert.equal(mod.exports.driveErrorMessage(new Error('GOOGLE_DRIVE_FOLDER_FAILED:404')).code, 'DRIVE_PERMISSION_FAILED');
+    assert.equal(mod.exports.driveErrorMessage(new Error('GOOGLE_DRIVE_AUTH_FAILED:invalid_grant')).code, 'DRIVE_AUTH_FAILED');
+    assert.equal(mod.exports.driveErrorMessage(new Error('GOOGLE_DRIVE_UPLOAD_FAILED:storageQuotaExceeded')).code, 'DRIVE_FULL');
+    assert.equal(mod.exports.driveErrorMessage(new Error('GOOGLE_DRIVE_INDEX_FAILED')).code, 'DRIVE_INDEX_FAILED');
     console.log('PASS Drive: correct multipart, one OAuth exchange and three folder resolutions reused across 6 uploads');
   } finally { global.fetch = savedFetch; keys.forEach((key, i) => oldEnv[i] === undefined ? delete process.env[key] : process.env[key] = oldEnv[i]); }
 }

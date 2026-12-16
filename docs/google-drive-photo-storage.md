@@ -41,3 +41,15 @@ Ghi trạng thái task, lịch sử và chỉ mục ảnh trong một giao dịc
 Ảnh chấm công cũng áp dụng nén/giới hạn 200 KB, nhưng nơi lưu hiện vẫn là bucket Supabase `attendance-proof`. Không chuyển hoặc nén lại ảnh lịch sử trong đợt này.
 
 Kiểm thử: `node scripts/test-evidence-drive.cjs` (cần Playwright và Edge đã cài), `npx tsc --noEmit`, `npm run build`. Kiểm thử Drive sử dụng API giả lập; cần kiểm thử đầu cuối với OAuth thật sau migration và deploy.
+
+## Kiểm tra và sửa quyền thư mục
+
+Admin vào **Lưu trữ ảnh** (`/admin/photo-storage`) và bấm **Kiểm tra kết nối Drive**. Kiểm tra này đọc thông tin thư mục và quyền ghi bằng OAuth thực tế, không tạo file.
+
+Nếu thư mục tạo tay không truy cập được với scope `drive.file`, admin bấm **Tạo và sử dụng thư mục của ứng dụng** rồi xác nhận. App tạo `DieuPhoiXe-App` trong tài khoản Gmail đã cấp OAuth và lưu ID vào bảng `drive_folders` với key `app-root:<configured root ID>`. Các upload tiếp theo dùng thư mục này; không cần chỉnh env. Thư mục cũ và ảnh cũ giữ nguyên. Màn hình hiển thị link tới thư mục thực sự dùng.
+
+Nếu báo OAuth hết hiệu lực, cần cấp lại refresh token và redeploy. Tạo thư mục mới không sửa được token hết hạn hoặc sai tài khoản.
+
+Ảnh chọn trên thẻ task được giữ trong IndexedDB, tách theo người dùng/task/trạng thái. Ảnh được khôi phục khi thẻ hoặc trang được tải lại và chỉ dọn sau khi backend báo thành công. Nếu trình duyệt không cho ghi IndexedDB, giao diện cảnh báo người dùng giữ trang mở. Dữ liệu trình duyệt bị xóa thì không thể khôi phục bản nháp.
+
+Kiểm thử giao diện: chạy server production ở cổng 3100 rồi `node scripts/test-photo-flow.cjs`. Test giả lập API nghiệp vụ và lỗi Drive, kiểm tra thumbnail, realtime refresh, khôi phục sau reload và dọn bản nháp sau xác nhận.

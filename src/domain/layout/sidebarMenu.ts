@@ -15,6 +15,7 @@ export const SIDEBAR_MENU: SidebarMenuItem[] = [
   { href: '/qr-labels', label: 'Nhãn QR xe', icon: '▤', requiredAction: 'xuat_danh_sach_xe' },
   { href: '/admin/users', label: 'Quản trị người dùng', icon: '◉', requiredAction: 'quan_tri_nguoi_dung' },
   { href: '/admin/time-rules', label: 'Thời gian điều phối', icon: '◷', requiredAction: 'quan_tri_nguoi_dung' },
+  { href: '/admin/photo-storage', label: 'Lưu trữ ảnh', icon: '▧', requiredAction: 'quan_tri_nguoi_dung' },
 ];
 
 export function getSidebarMenuForRole(role: UserRole) {
