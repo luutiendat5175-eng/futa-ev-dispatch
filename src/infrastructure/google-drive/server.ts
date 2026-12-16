@@ -4,27 +4,40 @@ import { MAX_EVIDENCE_BYTES } from '@/features/evidence/photoLimits';
 
 const api = 'https://www.googleapis.com/drive/v3';
 function config() {
-  const clientId = process.env.GOOGLE_DRIVE_CLIENT_ID, secret = process.env.GOOGLE_DRIVE_CLIENT_SECRET,
-    refresh = process.env.GOOGLE_DRIVE_REFRESH_TOKEN, root = process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID;
+  const clientId = process.env.GOOGLE_DRIVE_CLIENT_ID?.trim(), secret = process.env.GOOGLE_DRIVE_CLIENT_SECRET?.trim(),
+    refresh = process.env.GOOGLE_DRIVE_REFRESH_TOKEN?.trim(), root = process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID?.trim();
   if (!clientId || !secret || !refresh || !root) throw new Error('GOOGLE_DRIVE_NOT_CONFIGURED');
   return { clientId, secret, refresh, root };
 }
 let cachedToken: { key: string; value: string; expires: number } | undefined;
 let tokenRequest: Promise<string> | undefined;
-export async function accessToken(): Promise<string> {
-  const e = config(), key = `${e.clientId}:${e.refresh}`;
-  if (cachedToken?.key === key && cachedToken.expires > Date.now() + 60_000) return cachedToken.value;
-  if (tokenRequest) return tokenRequest;
+let tokenRequestKey: string | undefined;
+let authFailure: { key: string; error: Error; until: number } | undefined;
+export async function accessToken(forceRefresh = false): Promise<string> {
+  const e = config(), key = `${e.clientId}:${e.secret}:${e.refresh}`;
+  if (!forceRefresh && authFailure?.key === key && authFailure.until > Date.now()) throw authFailure.error;
+  if (!forceRefresh && cachedToken?.key === key && cachedToken.expires > Date.now() + 60_000) return cachedToken.value;
+  if (tokenRequest && tokenRequestKey === key) return tokenRequest;
+  tokenRequestKey = key;
   tokenRequest = (async () => {
     const r = await fetch('https://oauth2.googleapis.com/token', {
       method: 'POST', body: new URLSearchParams({ client_id: e.clientId, client_secret: e.secret, refresh_token: e.refresh, grant_type: 'refresh_token' }),
       cache: 'no-store', signal: AbortSignal.timeout(12_000),
     });
     const b = await r.json();
-    if (!r.ok || !b.access_token) throw new Error(`GOOGLE_DRIVE_AUTH_FAILED:${b.error ?? r.status}`);
+    if (!r.ok || !b.access_token) {
+      cachedToken = undefined;
+      // Only report a bounded error code; never relay Google response bodies or credentials.
+      const known = ['invalid_grant', 'invalid_client', 'unauthorized_client', 'invalid_request', 'temporarily_unavailable'];
+      const reason = known.includes(b.error) ? b.error : String(r.status);
+      const error = new Error(`GOOGLE_DRIVE_AUTH_FAILED:${reason}`);
+      if (['invalid_grant', 'invalid_client', 'unauthorized_client'].includes(reason)) authFailure = { key, error, until: Date.now() + 15_000 };
+      throw error;
+    }
+    authFailure = undefined;
     cachedToken = { key, value: b.access_token, expires: Date.now() + Number(b.expires_in ?? 3600) * 1000 };
     return b.access_token as string;
-  })().finally(() => { tokenRequest = undefined; });
+  })().finally(() => { if (tokenRequestKey === key) { tokenRequest = undefined; tokenRequestKey = undefined; } });
   return tokenRequest;
 }
 const safe = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').replace(/[^a-zA-Z0-9_-]+/g, '-') || 'khong-xac-dinh';
@@ -72,6 +85,9 @@ async function resolvedRoot() {
 export function driveErrorMessage(error: unknown) {
   const reason = error instanceof Error ? error.message : '';
   if (reason.includes('NOT_CONFIGURED')) return { code: 'DRIVE_NOT_CONFIGURED', message: 'Máy chủ thiếu cấu hình Google Drive. Admin mở mục Lưu trữ ảnh để kiểm tra.' };
+  if (reason.includes('AUTH_FAILED:invalid_grant')) return { code: 'DRIVE_TOKEN_INVALID', message: 'Google từ chối refresh token (invalid_grant): token hết hạn, bị thu hồi hoặc không thuộc OAuth Client đang cấu hình. Admin cần cấp lại refresh token bằng đúng Client ID/Secret, cập nhật Vercel và redeploy.' };
+  if (reason.includes('AUTH_FAILED:invalid_client') || reason.includes('AUTH_FAILED:unauthorized_client')) return { code: 'DRIVE_CLIENT_INVALID', message: 'Google từ chối OAuth Client. Admin kiểm tra GOOGLE_DRIVE_CLIENT_ID và GOOGLE_DRIVE_CLIENT_SECRET trên Vercel phải thuộc cùng một Web OAuth Client còn hoạt động, sau đó redeploy.' };
+  if (reason.includes('AUTH_FAILED:temporarily_unavailable') || /AUTH_FAILED:5\d\d/.test(reason)) return { code: 'DRIVE_GOOGLE_UNAVAILABLE', message: 'Máy chủ xác thực Google tạm thời không sẵn sàng. Ảnh đã chọn được giữ, hãy thử lại sau.' };
   if (reason.includes('AUTH_FAILED')) return { code: 'DRIVE_AUTH_FAILED', message: 'Kết nối Gmail hết hiệu lực hoặc cấu hình OAuth chưa đúng. Admin cần kết nối lại Google Drive.' };
   if (reason.includes('INDEX_FAILED')) return { code: 'DRIVE_INDEX_FAILED', message: 'Không truy cập được chỉ mục thư mục Drive. Admin cần kiểm tra migration và cấu hình Supabase.' };
   if (reason.includes('storageQuotaExceeded')) return { code: 'DRIVE_FULL', message: 'Google Drive đã hết dung lượng. Admin cần giải phóng hoặc nâng cấp bộ nhớ.' };
@@ -80,7 +96,9 @@ export function driveErrorMessage(error: unknown) {
   return { code: 'DRIVE_UPLOAD_FAILED', message: 'Chưa tải được ảnh lên Google Drive. Ảnh đã chọn vẫn được giữ; admin có thể kiểm tra tại mục Lưu trữ ảnh.' };
 }
 export async function inspectDrive() {
-  const token = await accessToken(), root = await resolvedRoot();
+  // An explicit admin health check must validate the refresh token now,
+  // not merely reuse an access token cached before authorization was revoked.
+  const token = await accessToken(true), root = await resolvedRoot();
   const r = await fetch(`${api}/files/${encodeURIComponent(root)}?fields=id,name,mimeType,trashed,capabilities(canAddChildren)&supportsAllDrives=true`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(12_000) });
   const b = await r.json();
   if (!r.ok) throw new Error(`GOOGLE_DRIVE_ROOT_FAILED:${b.error?.errors?.[0]?.reason ?? r.status}`);

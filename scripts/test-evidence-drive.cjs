@@ -33,7 +33,7 @@ async function compression() {
   } finally { await browser.close(); }
 }
 async function drive() {
-  const mappings = new Map(); let tokenCalls = 0, folders = 0, uploads = 0;
+  const mappings = new Map(); let tokenCalls = 0, folders = 0, uploads = 0, tokenError = null;
   const db = { from() { return {
     select() { return { eq(_field, key) { return { maybeSingle: async () => ({ data: mappings.has(key) ? { folder_id: mappings.get(key) } : null }), single: async () => ({ data: { folder_id: mappings.get(key) } }) }; } }; },
     async upsert(row) { if (!mappings.has(row.path)) mappings.set(row.path, row.folder_id); return {}; },
@@ -46,7 +46,12 @@ async function drive() {
   const keys = ['GOOGLE_DRIVE_CLIENT_ID', 'GOOGLE_DRIVE_CLIENT_SECRET', 'GOOGLE_DRIVE_REFRESH_TOKEN', 'GOOGLE_DRIVE_ROOT_FOLDER_ID'];
   const oldEnv = keys.map(k => process.env[k]); keys.forEach(k => process.env[k] = 'test-only');
   global.fetch = async (url, init) => {
-    if (url.includes('oauth2')) { tokenCalls++; return Response.json({ access_token: 'fake-token', expires_in: 3600 }); }
+    if (url.includes('oauth2')) {
+      tokenCalls++;
+      assert.equal(init.body.get('client_id'), 'test-only');
+      assert.equal(init.body.get('client_secret'), 'test-only');
+      return tokenError ? Response.json({ error: tokenError, error_description: 'private response not for clients' }, { status: 400 }) : Response.json({ access_token: 'fake-token', expires_in: 3600 });
+    }
     if (url.includes('uploadType=multipart')) {
       uploads++; assert.match(init.headers['Content-Type'], /^multipart\/related; boundary=/);
       const content = await init.body.text(); assert.match(content, /Content-Type: application\/json/); assert.match(content, /Content-Type: image\/webp/);
@@ -60,10 +65,25 @@ async function drive() {
     const first = await mod.exports.uploadTaskPhotos(input), second = await mod.exports.uploadTaskPhotos({ ...input, photos: [photo] });
     assert.equal(first.length, 5); assert.equal(second.length, 1); assert.equal(tokenCalls, 1); assert.equal(folders, 3); assert.equal(uploads, 6);
     assert.equal(mod.exports.driveErrorMessage(new Error('GOOGLE_DRIVE_FOLDER_FAILED:404')).code, 'DRIVE_PERMISSION_FAILED');
-    assert.equal(mod.exports.driveErrorMessage(new Error('GOOGLE_DRIVE_AUTH_FAILED:invalid_grant')).code, 'DRIVE_AUTH_FAILED');
+    assert.equal(mod.exports.driveErrorMessage(new Error('GOOGLE_DRIVE_AUTH_FAILED:invalid_grant')).code, 'DRIVE_TOKEN_INVALID');
+    assert.equal(mod.exports.driveErrorMessage(new Error('GOOGLE_DRIVE_AUTH_FAILED:invalid_client')).code, 'DRIVE_CLIENT_INVALID');
+    assert.equal(mod.exports.driveErrorMessage(new Error('GOOGLE_DRIVE_AUTH_FAILED:unauthorized_client')).code, 'DRIVE_CLIENT_INVALID');
+    assert.equal(mod.exports.driveErrorMessage(new Error('GOOGLE_DRIVE_AUTH_FAILED:503')).code, 'DRIVE_GOOGLE_UNAVAILABLE');
     assert.equal(mod.exports.driveErrorMessage(new Error('GOOGLE_DRIVE_UPLOAD_FAILED:storageQuotaExceeded')).code, 'DRIVE_FULL');
     assert.equal(mod.exports.driveErrorMessage(new Error('GOOGLE_DRIVE_INDEX_FAILED')).code, 'DRIVE_INDEX_FAILED');
+    process.env.GOOGLE_DRIVE_CLIENT_ID = ' test-only\n';
+    process.env.GOOGLE_DRIVE_CLIENT_SECRET = ' test-only\n';
+    tokenError = 'invalid_grant';
+    await assert.rejects(mod.exports.accessToken(true), /AUTH_FAILED:invalid_grant/);
+    const afterRevoke = tokenCalls;
+    await assert.rejects(mod.exports.accessToken(), /AUTH_FAILED:invalid_grant/);
+    assert.equal(tokenCalls, afterRevoke, 'Revoked credentials must fail fast without repeated token exchanges');
+    tokenError = 'invalid_client';
+    await assert.rejects(mod.exports.accessToken(true), /AUTH_FAILED:invalid_client/);
+    tokenError = null;
+    assert.equal(await mod.exports.accessToken(true), 'fake-token', 'Explicit recheck must recover after authorization is repaired');
     console.log('PASS Drive: correct multipart, one OAuth exchange and three folder resolutions reused across 6 uploads');
+    console.log('PASS OAuth: trims configuration, forced recheck detects revoked token, negative cache, invalid client classification, recovery');
   } finally { global.fetch = savedFetch; keys.forEach((key, i) => oldEnv[i] === undefined ? delete process.env[key] : process.env[key] = oldEnv[i]); }
 }
-compression().then(drive).catch(error => { console.error(error); process.exitCode = 1; });
+(process.argv.includes('--drive-only') ? drive() : compression().then(drive)).catch(error => { console.error(error); process.exitCode = 1; });

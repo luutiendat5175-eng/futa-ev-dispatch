@@ -50,6 +50,10 @@ Nếu thư mục tạo tay không truy cập được với scope `drive.file`, 
 
 Nếu báo OAuth hết hiệu lực, cần cấp lại refresh token và redeploy. Tạo thư mục mới không sửa được token hết hạn hoặc sai tài khoản.
 
+Mã chẩn đoán OAuth: `DRIVE_TOKEN_INVALID` tương ứng `invalid_grant` (token hết hạn/thu hồi hoặc không thuộc OAuth Client); `DRIVE_CLIENT_INVALID` tương ứng Client ID/Secret bị Google từ chối. Token cấp khi app External ở Testing thường hết hạn sau 7 ngày với scope Drive. Chuyển sang In production trước, rồi cấp token mới bằng chính OAuth Client của app; trong Playground phải bật Use your own OAuth credentials để tránh dùng token của Playground bị thu hồi sau 24 giờ.
+
+Nút Kiểm tra kết nối Drive luôn thử refresh token mới từ Google thay vì dùng access token đang cache, để phát hiện sớm quyền bị thu hồi. Upload bình thường vẫn dùng cache cho tốc độ. Các lỗi xác thực cố định được giữ tối đa 15 giây để tránh hàng loạt yêu cầu lặp lại; nút kiểm tra của admin luôn bỏ qua khoảng chờ này. Không trả token, secret hoặc nội dung phản hồi thô của Google về trình duyệt.
+
 Ảnh chọn trên thẻ task được giữ trong IndexedDB, tách theo người dùng/task/trạng thái. Ảnh được khôi phục khi thẻ hoặc trang được tải lại và chỉ dọn sau khi backend báo thành công. Nếu trình duyệt không cho ghi IndexedDB, giao diện cảnh báo người dùng giữ trang mở. Dữ liệu trình duyệt bị xóa thì không thể khôi phục bản nháp.
 
 Kiểm thử giao diện: chạy server production ở cổng 3100 rồi `node scripts/test-photo-flow.cjs`. Test giả lập API nghiệp vụ và lỗi Drive, kiểm tra thumbnail, realtime refresh, khôi phục sau reload và dọn bản nháp sau xác nhận.
