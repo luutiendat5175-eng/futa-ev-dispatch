@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { groupTasksIntoKanbanColumns, isTaskOverdue, type KanbanTask } from '@/domain/task/groupTasksIntoKanbanColumns';
 import { TaskProofAction } from './TaskProofAction';
 import type { UserRole } from '@/domain/task/taskStateMachine';
+import { PendingPhotoOperation } from './PendingPhotoOperation';
 
 const time = (value?: string | null) => value ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' }).format(new Date(value)) : '—';
 
@@ -11,9 +12,15 @@ export function TaskKanbanBoard({ tasks, scope, actor, onTaskChanged }: { tasks:
   const [now, setNow] = useState(() => new Date());
   const [movementMode, setMovementMode] = useState<'di_doi' | 'dau_tram'>('di_doi');
   useEffect(() => { const id = setInterval(() => setNow(new Date()), 30000); return () => clearInterval(id); }, []);
+  useEffect(() => {
+    const focus = (event: Event) => { const mode = (event as CustomEvent).detail?.mode; if (mode === 'di_doi' || mode === 'dau_tram') setMovementMode(mode); };
+    window.addEventListener('dispatch-focus-mode', focus);
+    return () => window.removeEventListener('dispatch-focus-mode', focus);
+  }, []);
   const visibleTasks = scope === 'di_chuyen' ? tasks.filter((task) => (task.movementMode ?? 'di_doi') === movementMode) : tasks;
   const columns = groupTasksIntoKanbanColumns(visibleTasks, scope);
   return <>
+    {actor?.role === 'lai_xe' && <PendingPhotoOperation actorId={actor.userId} />}
     {scope === 'di_chuyen' && <div className="task-mode-switch" role="group" aria-label="Chế độ hiển thị task">
       <button type="button" className={movementMode === 'di_doi' ? 'active' : ''} onClick={() => setMovementMode('di_doi')}>Di dời ({tasks.filter((task) => (task.movementMode ?? 'di_doi') === 'di_doi').length})</button>
       <button type="button" className={movementMode === 'dau_tram' ? 'active' : ''} onClick={() => setMovementMode('dau_tram')}>Đậu trạm sạc ({tasks.filter((task) => task.movementMode === 'dau_tram').length})</button>

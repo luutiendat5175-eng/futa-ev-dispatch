@@ -1,5 +1,21 @@
 # Tải ảnh sớm và xác nhận trạng thái — 16/12/2026
 
+## Bổ sung bắt buộc: một xe đang chuẩn bị cho mỗi lái xe
+
+Chạy thêm `supabase/migrations/202612160003_single_photo_operation.sql` trước khi deploy bản sửa kiểm soát bước chuẩn bị. Migration thêm phiên chuẩn bị, không xóa ảnh, không đổi trạng thái xe và không tạo sự kiện KPI. Không cần sửa env/OAuth.
+
+Nút đầu tiên là **Chuẩn bị nhận/giao xe**, mở một phiên trên máy chủ sau khi kiểm tra ca, quyền trạm và chuyến đang chạy. Mỗi nhân viên chỉ có một phiên mở, dùng chung trên các tab/thiết bị. Xe thứ hai bị từ chối trước khi có upload Drive. Khi đã trong chuyến, không cho mở phiên nhận xe khác. Giao trạm sạc kết thúc chiều đi và giải phóng phiên như luồng nghiệp vụ hiện có.
+
+Ảnh chỉ là chuẩn bị, không tự chuyển trạng thái vì nhân viên còn có thể chọn/bỏ/thay 1–5 ảnh. Banner và từng thẻ hiển thị **CHƯA xác nhận giao/nhận xe**. Sau khi bấm **Xác nhận …** và DB ghi thành công, mới báo thành công, cập nhật trạng thái và đóng phiên. Lỗi hoặc mất phản hồi vẫn giữ phiên/nháp/mã xác nhận; không tự mở xe thứ hai. Phiên được khôi phục khi reload. Nút **Tiếp tục xác nhận xe này** bỏ bộ lọc và đưa về đúng xe.
+
+**Hủy bước chuẩn bị** đóng phiên nhưng giữ ảnh để đối soát. Request cũ thuộc phiên đã hủy không được tiếp tục tải/confirm; ảnh đã gửi đang trên đường tới Drive có thể hoàn tất nhưng không đổi trạng thái/KPI. Hủy và confirm dùng chung khóa nhân viên: nếu confirm đã thắng, hủy trả `confirmed` để giao diện đồng bộ, không báo hủy nhầm. Không tự hết hạn phiên còn hợp lệ; khi task bị thay đổi/xóa, lần đồng bộ tiếp theo đóng phiên cũ.
+
+Ảnh nháp có từ trước migration vẫn được giữ. Người dùng chọn mở lại đúng xe để dùng tiếp nháp. Client cũ thiếu mã phiên được yêu cầu tải lại trang. Endpoint multipart cũ `/transition` trả 410 và yêu cầu cập nhật, không còn gửi ảnh trực tiếp để vượt khóa phiên. Các endpoint mới không nhận ảnh hoặc confirm thiếu mã phiên. Dữ liệu cũ không được tự động chuyển thành chuyến hoàn tất.
+
+Kiểm thử mới: HTTP + SQL thật/PGlite đã qua một người chuẩn bị hai xe đồng thời (chỉ một file được gửi Drive), khôi phục phiên, hủy/confirm, chặn nhận khi đang di chuyển, ảnh người khác, rollback và 20/30/100 người x 1/5 ảnh. Lượt 100 x 5 ghi đúng 100 event, 500 ảnh giả lập; P95 confirm cục bộ 2233ms, không phải số đo cloud. Kiểm thử Edge kiểm tra banner, chặn xe khác khi chưa rõ kết quả, khôi phục qua reload và hủy để đổi xe. Có thể đặt `PHOTO_TEST_MOBILE=1` để kiểm tra viewport điện thoại.
+
+Các phần bên dưới mô tả nền tải ảnh sớm; phiên chuẩn bị ở trên bổ sung kiểm soát bắt buộc trước upload/confirm. Bộ fixture load test cloud cũ chưa có `operationId` cần thay bằng lượt test mới.
+
 ## Mục tiêu và luồng mới
 
 Tối đa 100 nhân viên, thông thường 20–30 người đồng thời. Mục tiêu cần kiểm chứng trên cloud là P95 từ bấm xác nhận tới nhận kết quả <=3 giây **khi ảnh đã tải xong**. Nếu vừa chọn ảnh rồi bấm ngay, thời gian còn gồm nén, GPS và truyền ảnh; mạng điện thoại/Drive chậm vẫn có thể vượt mục tiêu. Không báo thành công trước khi DB xác nhận.

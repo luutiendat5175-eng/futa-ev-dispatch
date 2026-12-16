@@ -57,9 +57,10 @@ async function main() {
   const prepared=await Promise.all(people.map(async user=>{
     const started=performance.now(),state=saved[`${base}:${user.actorId}:${user.taskId}:${user.expectedStatus}`];
     try{
+      if(!state.operationId){const opened=await request(user,'/api/v1/photo-operation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({taskId:user.taskId,expectedStatus:user.expectedStatus})});state.operationId=opened.operation.id;await persist();}
       for(let i=0;i<photosEach;i+=2)await Promise.all(photos.slice(i,i+2).map(async(photo,j)=>{
         const index=i+j;if(state.uploadIds[index])return;
-        const body=new FormData();body.set('photo',new File([photo.bytes],photo.name,{type:photo.type}));body.set('photoKey',state.photoKeys[index]);body.set('expectedStatus',user.expectedStatus);
+        const body=new FormData();body.set('operationId',state.operationId);body.set('photo',new File([photo.bytes],photo.name,{type:photo.type}));body.set('photoKey',state.photoKeys[index]);body.set('expectedStatus',user.expectedStatus);
         body.set('latitude',String(fixture.latitude));body.set('longitude',String(fixture.longitude));body.set('accuracy','10');
         let result=await request(user,`/api/v1/tasks/${user.taskId}/photos`,{method:'POST',body});
         for(let poll=0;!result.ready && poll<50;poll++){
@@ -73,7 +74,7 @@ async function main() {
   }));
   const events=await Promise.all(prepared.filter(Boolean).map(async({user,state,started})=>{
     try{
-      const at=performance.now(),body=JSON.stringify({requestId:state.requestId,uploadIds:state.uploadIds,expectedStatus:user.expectedStatus,nextStatus:user.nextStatus});
+      const at=performance.now(),body=JSON.stringify({requestId:state.requestId,operationId:state.operationId,uploadIds:state.uploadIds,expectedStatus:user.expectedStatus,nextStatus:user.nextStatus});
       const result=await request(user,`/api/v1/tasks/${user.taskId}/confirm`,{method:'POST',headers:{'Content-Type':'application/json'},body});
       confirmTimes.push(performance.now()-at);totalTimes.push(performance.now()-started);
       assert.equal(result.photoCount,photosEach);assert.equal(result.task.status,user.nextStatus);assert.ok(result.event.id);

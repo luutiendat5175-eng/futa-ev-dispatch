@@ -1,5 +1,7 @@
 export function earlyProofError(message: string, code?: string) {
-  if (code === 'PGRST202' || code === '42P01' || code === '42883') return { code: 'MIGRATION_REQUIRED', message: 'Admin cần chạy migration 202612160002 để kích hoạt tải ảnh sớm.', status: 503 };
+  if (code === 'PGRST202' || code === '42P01' || code === '42883') return { code: 'MIGRATION_REQUIRED', message: 'Admin cần chạy migration 202612160003 để kích hoạt kiểm soát thao tác ảnh.', status: 503 };
+  if (message.includes('PHOTO_OPERATION_PENDING')) return { code: 'PHOTO_OPERATION_PENDING', message: 'Bạn còn một xe đang chờ xác nhận. Hãy hoàn tất hoặc hủy bước chuẩn bị của xe đó trước.', status: 409 };
+  if (message.includes('PHOTO_OPERATION_CLOSED')) return { code: 'PHOTO_OPERATION_CLOSED', message: 'Bước chuẩn bị này đã đóng. Hãy đồng bộ và chọn lại xe; ảnh cũ vẫn được giữ.', status: 409 };
   if (message.includes('TASK_INVALID_TRANSITION')) return { code: 'STATE_CHANGED', message: 'Xe đã đổi trạng thái trên thiết bị khác. Ảnh được giữ để đối soát; hãy đồng bộ lại danh sách.', status: 409 };
   if (message.includes('TASK_NOT_FOUND')) return { code: 'STATE_CHANGED', message: 'Task không còn trong kế hoạch. Ảnh đã tải vẫn được giữ để đối soát; hãy đồng bộ lại danh sách.', status: 409 };
   if (message.includes('EMPLOYEE_ACTIVE_TASK')) return { code: 'EMPLOYEE_ACTIVE_TASK', message: 'Hãy giao/trả xe đang di chuyển trước khi nhận xe khác.', status: 409 };

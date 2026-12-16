@@ -27,11 +27,12 @@ async function bootstrap() {
     create function public.record_priority_violation_for_claim(uuid,uuid) returns void language sql as $$ select $$;`);
   await pg.exec(fn('supabase/migrations/202608160019_operating_date_and_claim_repair.sql','can_access_station'));
   for (const name of ['claim_dispatch_task','transition_dispatch_task']) await pg.exec(fn('supabase/migrations/202608190023_fast_turnaround_and_attendance.sql',name));
-  for (const file of ['202612080001_google_drive_photo_index.sql','202612160001_atomic_drive_task_proof.sql','202612160002_early_photo_upload.sql']) await pg.exec(fs.readFileSync(`supabase/migrations/${file}`,'utf8'));
+  for (const file of ['202612080001_google_drive_photo_index.sql','202612160001_atomic_drive_task_proof.sql','202612160002_early_photo_upload.sql','202612160003_single_photo_operation.sql']) await pg.exec(fs.readFileSync(`supabase/migrations/${file}`,'utf8'));
 }
 const rpcParams = {
-  reserve_early_photo: ['p_actor_id','p_task_id','p_expected_status','p_photo_key','p_latitude','p_longitude','p_accuracy_m'],
-  commit_early_task_proof: ['p_actor_id','p_task_id','p_request_id','p_expected_status','p_next_status','p_upload_ids'],
+  get_open_photo_operation: ['p_actor_id'], open_photo_operation: ['p_actor_id','p_task_id','p_expected_status'], cancel_photo_operation: ['p_actor_id','p_operation_id'],
+  reserve_operation_photo: ['p_actor_id','p_task_id','p_operation_id','p_expected_status','p_photo_key','p_latitude','p_longitude','p_accuracy_m'],
+  commit_operation_task_proof: ['p_actor_id','p_task_id','p_operation_id','p_request_id','p_expected_status','p_next_status','p_upload_ids'],
 };
 const service = {
   async rpc(name, params) {
@@ -67,8 +68,11 @@ async function seed(n) {
   for(let i=0;i<n;i++)await pg.query("insert into dispatch_tasks(id,daily_plan_id,vehicle_id,to_station_id) values($1,$2,$3,$4)",[tasks[i],plan,vehicles[i],station]);
   return users.map((actor,i)=>({actor,task:tasks[i]}));
 }
-async function post(actor,task,kind,body){const start=performance.now();const r=await fetch(`${base}/api/v1/tasks/${task}/${kind}`,{method:'POST',headers:{'x-test-actor':actor,...(body instanceof FormData?{}:{'Content-Type':'application/json'})},body:body instanceof FormData?body:JSON.stringify(body)});return{status:r.status,body:await r.json(),ms:performance.now()-start};}
-async function upload(user,index=0){const f=new FormData();f.set('photo',new File([new Uint8Array(200000)],'proof.jpg',{type:'image/jpeg'}));f.set('expectedStatus','chua_sac');f.set('photoKey',index.toString(16).padStart(64,'0'));f.set('latitude','10.8');f.set('longitude','106.7');return post(user.actor,user.task,'photos',f);}
+const operations=new Map();
+async function operation(actor,method,body){const r=await fetch(`${base}/api/v1/photo-operation`,{method,headers:{'x-test-actor':actor,'Content-Type':'application/json'},...(method==='GET'?{}:{body:JSON.stringify(body)})});return{status:r.status,body:await r.json()};}
+async function begin(user){const key=`${user.actor}:${user.task}`;if(!operations.has(key))operations.set(key,operation(user.actor,'POST',{taskId:user.task,expectedStatus:'chua_sac'}));const result=await operations.get(key);if(result.status!==200)operations.delete(key);return result;}
+async function post(actor,task,kind,body){if(kind==='confirm' && !body.operationId){const opened=await begin({actor,task});if(opened.status!==200)return opened;body={...body,operationId:opened.body.operation.id};}const start=performance.now();const r=await fetch(`${base}/api/v1/tasks/${task}/${kind}`,{method:'POST',headers:{'x-test-actor':actor,...(body instanceof FormData?{}:{'Content-Type':'application/json'})},body:body instanceof FormData?body:JSON.stringify(body)});return{status:r.status,body:await r.json(),ms:performance.now()-start};}
+async function upload(user,index=0,operationId){const opened=operationId?{status:200,body:{operation:{id:operationId}}}:await begin(user);if(opened.status!==200)return opened;const f=new FormData();f.set('operationId',opened.body.operation.id);f.set('photo',new File([new Uint8Array(200000)],'proof.jpg',{type:'image/jpeg'}));f.set('expectedStatus','chua_sac');f.set('photoKey',index.toString(16).padStart(64,'0'));f.set('latitude','10.8');f.set('longitude','106.7');return post(user.actor,user.task,'photos',f);}
 const confirmBody=ids=>({requestId:randomUUID(),expectedStatus:'chua_sac',nextStatus:'nhan_xe_dau_ben',uploadIds:ids});
 const pct=(values,p)=>Math.round([...values].sort((a,b)=>a-b)[Math.ceil(values.length*p)-1]);
 async function scenario(n,photos) {
@@ -92,6 +96,8 @@ async function scenario(n,photos) {
   console.log(JSON.stringify({environment:'LOCAL_HTTP_PGLITE_MOCK_DRIVE_NOT_CLOUD_BENCHMARK',users:n,photosEach:photos,confirmed:n,events:n,evidence:n*photos,localConfirmP50: pct(results.map(r=>r.ms),.5),localConfirmP95:pct(results.map(r=>r.ms),.95)}));
 }
 async function faults(){
+  const oldEndpoint=load('src/app/api/v1/tasks/[taskId]/transition/route.ts');
+  const countBeforeLegacy=drive.size;assert.equal((await oldEndpoint.POST()).status,410);assert.equal(drive.size,countBeforeLegacy,'Legacy tabs must not upload around the operation lock');
   const {patchKnownTask}=load('src/features/dispatch-tasks/taskRealtimeMerge.ts');
   const rows=[{id:'known',status:'chua_sac',updated_at:'2026-12-16T01:00:00Z',vehicles:{license_plate:'50E12345'}}];
   assert.equal(patchKnownTask(rows,{id:'known',status:'nhan_xe_dau_ben',updated_at:'2026-12-16T00:59:00Z'}),rows,'Stale realtime must not overwrite newer state');
@@ -103,6 +109,7 @@ async function faults(){
   await pg.query("update dispatch_tasks set status='chua_sac',assigned_profile_id=null,updated_at=updated_at+interval '1 second' where id=$1",[user.task]);
   assert.equal((await post(user.actor,user.task,'confirm',body)).status,409,'Old request must not report a new success after rollback to the source state');
   assert.equal((await post(user.actor,user.task,'confirm',{...body,requestId:randomUUID()})).status,409,'Old consumed photos cannot start a new operation after rollback');
+  operations.delete(`${user.actor}:${user.task}`);
   const afterRollback=await upload(user);assert.equal(afterRollback.status,200);assert.notEqual(afterRollback.body.uploadId,recovered.body.uploadId);
   assert.equal((await post(user.actor,user.task,'confirm',confirmBody([afterRollback.body.uploadId]))).status,200);
   const [a,b]=await seed(2);b.task=a.task;
@@ -123,23 +130,38 @@ async function faults(){
   assert.equal(retained.rows[0].task_id,null);assert.equal(retained.rows[0].original_task_id,removed.task);assert.ok(drive.has(retained.rows[0].drive_file_id),'Deleting an untouched roster must retain uploaded images');
   assert.equal((await post(removed.actor,removed.task,'confirm',confirmBody([orphan.body.uploadId]))).status,409);
   const [driver,spare]=await seed(2);spare.actor=driver.actor;
+  const driveAt=drive.size;
   const [p1,p2]=await Promise.all([upload(driver),upload(spare)]);
-  const two=await Promise.all([post(driver.actor,driver.task,'confirm',confirmBody([p1.body.uploadId])),post(spare.actor,spare.task,'confirm',confirmBody([p2.body.uploadId]))]);assert.deepEqual(two.map(r=>r.status).sort(),[200,409]);
+  assert.deepEqual([p1.status,p2.status].sort(),[200,409]);assert.equal(drive.size-driveAt,1,'The second pending car must be blocked before uploading bytes');
+  const winner=p1.status===200?driver:spare,loser=p1.status===200?spare:driver,photo=p1.status===200?p1:p2;
+  const current=(await begin(winner)).body.operation;
+  assert.equal((await operation(winner.actor,'GET')).body.operation.id,current.id,'Pending preparation must survive another device/reload');
+  assert.equal((await operation(winner.actor,'DELETE',{operationId:current.id})).body.state,'cancelled');
+  const filesAfterCancel=drive.size;
+  assert.equal((await upload(winner,1,current.id)).status,409,'An old tab cannot upload more photos after cancellation');
+  assert.equal(drive.size,filesAfterCancel);
+  assert.equal((await post(winner.actor,winner.task,'confirm',{...confirmBody([photo.body.uploadId]),operationId:current.id})).status,409,'Cancelled operation cannot change state');
+  const reopened=await upload(loser);assert.equal(reopened.status,200);
+  const confirmed=await post(loser.actor,loser.task,'confirm',confirmBody([reopened.body.uploadId]));assert.equal(confirmed.status,200);
+  assert.equal((await operation(loser.actor,'DELETE',{operationId:(await begin(loser)).body.operation.id})).body.state,'confirmed','Cancel after confirm must report confirmed');
+  operations.delete(`${winner.actor}:${winner.task}`);
+  assert.equal((await begin(winner)).status,409,'A moving trip must prevent even preparing another car');
   const privilege=await pg.query("select has_function_privilege('authenticated','public.commit_early_task_proof(uuid,uuid,uuid,dispatch_task_status,dispatch_task_status,uuid[])','execute') allowed");assert.equal(privilege.rows[0].allowed,false);
-  console.log('PASS faults: interrupted upload, lost confirm response/new request ID, same-car race, one driver/two cars, foreign proof, stale revision, atomic rollback, service-only RPC');
+  const wrapperPrivilege=await pg.query("select has_function_privilege('authenticated','public.commit_operation_task_proof(uuid,uuid,uuid,uuid,dispatch_task_status,dispatch_task_status,uuid[])','execute') allowed");assert.equal(wrapperPrivilege.rows[0].allowed,false);
+  console.log('PASS faults: interrupted upload, lost confirm response, same-car race, one pending car before upload, reload, cancel/confirm race, active-trip block, foreign proof, stale revision, atomic rollback');
 }
 async function main(){
   await bootstrap();station=randomUUID();plan=randomUUID();
   await pg.query("insert into charging_stations(id,code,name,x,y) values($1,'TEST','TEST',1,1)",[station]);
   await pg.query("insert into daily_plans(id,service_date,shift_started_at,shift_ends_at) values($1,'2099-01-01',now(),now()+interval '12 hours')",[plan]);
   imports['@/features/evidence/earlyProofErrors']=load('src/features/evidence/earlyProofErrors.ts');
-  const photos=load('src/app/api/v1/tasks/[taskId]/photos/route.ts'), confirm=load('src/app/api/v1/tasks/[taskId]/confirm/route.ts');
+  const photos=load('src/app/api/v1/tasks/[taskId]/photos/route.ts'), confirm=load('src/app/api/v1/tasks/[taskId]/confirm/route.ts'), opRoute=load('src/app/api/v1/photo-operation/route.ts');
   const server=http.createServer((req,res)=>auth.run(req.headers['x-test-actor'],async()=>{
-    try{const parts=req.url.split('/'),request=new Request(`http://localhost${req.url}`,{method:req.method,headers:req.headers,body:Readable.toWeb(req),duplex:'half'}),result=await(parts.at(-1)==='photos'?photos:confirm).POST(request,{params:Promise.resolve({taskId:parts.at(-2)})});res.writeHead(result.status,Object.fromEntries(result.headers));res.end(Buffer.from(await result.arrayBuffer()));}
+    try{const parts=req.url.split('/'),request=new Request(`http://localhost${req.url}`,{method:req.method,headers:req.headers,...(req.method==='GET'?{}:{body:Readable.toWeb(req),duplex:'half'})}),result=parts.at(-1)==='photo-operation'?await opRoute[req.method](request):await(parts.at(-1)==='photos'?photos:confirm).POST(request,{params:Promise.resolve({taskId:parts.at(-2)})});res.writeHead(result.status,Object.fromEntries(result.headers));res.end(Buffer.from(await result.arrayBuffer()));}
     catch(error){res.writeHead(500);res.end(JSON.stringify({error:error.message}));}
   }));
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));base=`http://127.0.0.1:${server.address().port}`;
-  try{await faults();for(const n of [20,30,100])for(const count of [1,5])await scenario(n,count);}
+  try{await faults();if(!process.argv.includes('--faults-only'))for(const n of [20,30,100])for(const count of [1,5])await scenario(n,count);}
   finally{await new Promise(resolve=>server.close(resolve));await pg.close();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

@@ -10,7 +10,7 @@ async function limited<T>(run: () => Promise<T>): Promise<T> {
   await new Promise<void>(resolve => { if (active < 2) { active++; resolve(); } else waiting.push(resolve); });
   try { return await run(); } finally { const next = waiting.shift(); if (next) next(); else active--; }
 }
-export function useEarlyPhotoUpload(scope: string, taskId: string, status: string, files: File[], getPrepared: () => Promise<Prepared>) {
+export function useEarlyPhotoUpload(scope: string, taskId: string, status: string, files: File[], getPrepared: () => Promise<Prepared>, operationId: string | null) {
   const jobs = useRef(new WeakMap<File, Promise<string>>()), contextKey = useRef(scope), mounted = useRef(true);
   const selection = useRef(files);
   const [notice, setNotice] = useState(''), [error, setError] = useState(''), [readyCount, setReadyCount] = useState(0);
@@ -20,6 +20,7 @@ export function useEarlyPhotoUpload(scope: string, taskId: string, status: strin
     if (contextKey.current !== scope) { jobs.current = new WeakMap(); contextKey.current = scope; }
   }, [scope, files]);
   const ensureUploaded = useCallback(async () => {
+    if (!operationId) throw new Error('Hãy mở bước chuẩn bị của xe này trước.');
     let done = 0;
     if (mounted.current) { setError(''); setReadyCount(0); setNotice('Đang chuẩn bị ảnh…'); }
     const promises = files.map((file, index) => {
@@ -31,8 +32,8 @@ export function useEarlyPhotoUpload(scope: string, taskId: string, status: strin
           if (receipt) return receipt;
           const { prepared, position } = await getPrepared();
           return limited(async () => {
-            if (!selection.current.includes(file)) throw new Error('Ảnh đã được bỏ khỏi thao tác.');
-            const body = new FormData(); body.set('photo', prepared[index], prepared[index].name); body.set('photoKey', key); body.set('expectedStatus', status);
+            if (!selection.current.includes(file) || contextKey.current !== scope) throw new Error('Bước chuẩn bị hoặc ảnh đã thay đổi.');
+            const body = new FormData(); body.set('photo', prepared[index], prepared[index].name); body.set('photoKey', key); body.set('expectedStatus', status); body.set('operationId', operationId);
             body.set('latitude', String(position.coords.latitude)); body.set('longitude', String(position.coords.longitude)); body.set('accuracy', String(position.coords.accuracy));
             // A lease held by an interrupted request is polled, not replaced.
             let pollId: string | undefined;
@@ -54,7 +55,7 @@ export function useEarlyPhotoUpload(scope: string, taskId: string, status: strin
         void pending.catch(() => { if (jobs.current.get(file) === failed) jobs.current.delete(file); });
       }
       return pending.then(id => {
-        done++; if (mounted.current && contextKey.current === scope && selection.current === files) { setReadyCount(done); setNotice(`Đã tải ${done}/${files.length} ảnh lên Drive`); }
+        done++; if (mounted.current && contextKey.current === scope && selection.current === files) { setReadyCount(done); setNotice(`Đã tải ${done}/${files.length} ảnh lên Drive · CHƯA xác nhận giao/nhận xe`); }
         return id;
       });
     });
@@ -62,11 +63,11 @@ export function useEarlyPhotoUpload(scope: string, taskId: string, status: strin
     const rejected = settled.find((row): row is PromiseRejectedResult => row.status === 'rejected');
     if (rejected) { if (mounted.current && selection.current === files) setError(rejected.reason instanceof Error ? rejected.reason.message : 'Ảnh chưa tải xong.'); throw rejected.reason; }
     return settled.map(row => (row as PromiseFulfilledResult<string>).value);
-  }, [scope, taskId, status, files, getPrepared]);
+  }, [scope, taskId, status, files, getPrepared, operationId]);
   useEffect(() => {
-    if (!files.length) return;
+    if (!files.length || !operationId) return;
     void ensureUploaded().catch(() => undefined);
-  }, [ensureUploaded, files.length]);
+  }, [ensureUploaded, files.length, operationId]);
   async function forgetStaleReceipts() {
     jobs.current = new WeakMap();
     await Promise.all(files.map(async file => forgetReceipt(`${scope}:photo:${await photoKey(file)}`)));

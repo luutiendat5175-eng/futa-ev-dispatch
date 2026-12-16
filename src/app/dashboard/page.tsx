@@ -23,6 +23,15 @@ export default function DashboardPage() {
   const cards = useMemo<any[]>(() => tasks.map((task: any) => ({ id: task.id, loaiTask: task.task_type, trangThai: task.status, eta: task.eta_at, priorityLctAt: task.priority_lct_at, vehicleId: task.vehicle_id, vehiclePlate: task.vehicles?.license_plate, vehicleTypeCode: task.vehicles?.vehicle_type_code, stationName: task.charging_stations?.name, routeCode: task.daily_vehicle_schedules?.plan_route_ends?.route_code, departureAt: task.daily_vehicle_schedules?.earliest_departure_at, sequence: task.daily_vehicle_schedules?.roster_sequence, assignedUserId: task.assigned_profile_id, movementMode: task.movement_mode, fromLocationId: task.from_depot_id, toLocationId: task.to_station_id })), [tasks]);
   const shownDepots = station ? depots.filter((item) => cards.some((task) => task.toLocationId === station && task.fromLocationId === item.id)) : depots; const shownStations = station ? stations.filter((item) => item.id === station) : stations; const scopedStaff = staff.filter((item) => !station || item.stationId === station); const filtered = cards.filter((task) => (!station || task.toLocationId === station) && (!q || `${task.vehiclePlate} ${task.routeCode}`.toLowerCase().includes(q.toLowerCase())));
   const downloadLct=()=>{const rows=buildLctExportRows(cards.filter(item=>item.loaiTask==='di_chuyen').map(item=>({id:item.id,status:item.trangThai,vehiclePlate:item.vehiclePlate??null,vehicleTypeCode:item.vehicleTypeCode??null,routeCode:item.routeCode??null,rosterSequence:item.sequence??null,departureAt:item.departureAt??null,priorityLctAt:item.priorityLctAt??null,stationId:item.toLocationId??null,stationName:item.stationName??null})),viTime,taskStatusLabel);const csv='\uFEFF'+rows.map(row=>row.map(value=>`"${String(value).replaceAll('"','""')}"`).join(',')).join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=`LCT-${new Date().toISOString().slice(0,10)}.csv`;link.click();URL.revokeObjectURL(url);};
+  useEffect(() => {
+    const focus = (event: Event) => {
+      const task = cards.find(row => row.id === (event as CustomEvent).detail?.taskId);
+      setQ(''); setStation(null);
+      window.dispatchEvent(new CustomEvent('dispatch-focus-mode', { detail: { mode: task?.movementMode ?? 'di_doi' } }));
+    };
+    window.addEventListener('dispatch-focus-task', focus);
+    return () => window.removeEventListener('dispatch-focus-task', focus);
+  }, [cards]);
   const archiveAllTasks = async () => {
     const confirmation = window.prompt('Nhập XOA-TOAN-BO-TASK để xác nhận ẩn toàn bộ task của ngày hiện tại. Lịch sử, ảnh và GPS không bị xoá.');
     if (confirmation !== 'XOA-TOAN-BO-TASK') return;
