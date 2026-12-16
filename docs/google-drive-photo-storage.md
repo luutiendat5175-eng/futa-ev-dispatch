@@ -57,3 +57,13 @@ Nút Kiểm tra kết nối Drive luôn thử refresh token mới từ Google th
 Ảnh chọn trên thẻ task được giữ trong IndexedDB, tách theo người dùng/task/trạng thái. Ảnh được khôi phục khi thẻ hoặc trang được tải lại và chỉ dọn sau khi backend báo thành công. Nếu trình duyệt không cho ghi IndexedDB, giao diện cảnh báo người dùng giữ trang mở. Dữ liệu trình duyệt bị xóa thì không thể khôi phục bản nháp.
 
 Kiểm thử giao diện: chạy server production ở cổng 3100 rồi `node scripts/test-photo-flow.cjs`. Test giả lập API nghiệp vụ và lỗi Drive, kiểm tra thumbnail, realtime refresh, khôi phục sau reload và dọn bản nháp sau xác nhận.
+
+## Tương thích điện thoại và đo tốc độ
+
+Nếu trình duyệt trả PNG khi được yêu cầu WebP, bộ nén kiểm tra MIME thực tế và xuất lại JPEG, vẫn giới hạn cứng 200000 byte. Không chỉ đổi đuôi file. Khi Web Worker không khởi động được, dùng bộ nén canvas dự phòng.
+
+Thêm/bỏ ảnh tái sử dụng ảnh đã nén và GPS của bản nháp hiện tại. Không nén lại toàn bộ danh sách mỗi lần thêm ảnh. ID thư mục gốc được cache trong server tối đa 30 giây; kiểm tra admin luôn đọc lại cấu hình.
+
+Response chuyển trạng thái có `Server-Timing` và các số đo `authMs`, `precheckMs`, `driveMs`, `commitMs`. Log `Drive proof timing` ghi thời gian, số ảnh và tổng byte, không ghi ảnh, token hoặc GPS. Dùng số đo này để xác định điểm nghẽn trên Vercel thực tế; không suy ra tốc độ mạng điện thoại từ kiểm thử giả lập.
+
+Chạy `scripts/test-photo-flow.cjs` với biến môi trường `PHOTO_TEST_NO_WEBP=1` để giả lập trình duyệt không xuất WebP. Test kiểm tra request thực sự gửi JPEG, thêm/bỏ ảnh không nén lại ảnh cũ, và vẫn khôi phục nháp sau tải lại trang.

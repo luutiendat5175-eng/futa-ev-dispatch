@@ -39,7 +39,8 @@ export function TaskProofAction({ taskId, status, assignedUserId, actor, vehicle
     lock.current = true; setBusy(true); setMessage('Đang chuẩn bị và tải ảnh…');
     try {
       const { prepared, position } = await getPrepared();
-      const body = new FormData(); prepared.forEach(file => body.append('photos', file)); body.set('nextStatus', next.status);
+      setMessage('Đang tải ảnh lên Drive và xác nhận thao tác…');
+      const body = new FormData(); prepared.forEach(file => body.append('photos', file, file.name)); body.set('nextStatus', next.status);
       body.set('latitude', String(position.coords.latitude)); body.set('longitude', String(position.coords.longitude)); body.set('accuracy', String(position.coords.accuracy));
       const response = await authFetch(`/api/v1/tasks/${taskId}/transition`, { method: 'POST', body });
       const data = await response.json();

@@ -26,10 +26,23 @@ async function compression() {
           results.push({ w, h, worker, size: blob.size, type: blob.type, outputWidth: bitmap.width }); bitmap.close();
         }
       }
+      // Reproduce mobile encoders that silently export PNG instead of WebP.
+      const toBlob = HTMLCanvasElement.prototype.toBlob;
+      const convert = OffscreenCanvas.prototype.convertToBlob;
+      try {
+        HTMLCanvasElement.prototype.toBlob = function(callback, type, quality) { return toBlob.call(this, callback, type === 'image/webp' ? 'image/png' : type, quality); };
+        OffscreenCanvas.prototype.convertToBlob = function(options) { return convert.call(this, { ...options, type: options?.type === 'image/webp' ? 'image/png' : options?.type }); };
+        const source = document.createElement('canvas'); source.width = 1600; source.height = 1200;
+        const ctx = source.getContext('2d'); ctx.fillStyle = '#ddd'; ctx.fillRect(0, 0, 1600, 1200); ctx.fillStyle = '#111'; ctx.font = '80px Arial'; ctx.fillText('ODO 123456', 80, 400);
+        for (const worker of [false, true]) {
+          const blob = await globalThis.encodeEvidence(source, 1600, 1200, ['Ảnh từ điện thoại'], worker);
+          results.push({ worker, mobileFallback: true, size: blob.size, type: blob.type });
+        }
+      } finally { HTMLCanvasElement.prototype.toBlob = toBlob; OffscreenCanvas.prototype.convertToBlob = convert; }
       return results;
     });
-    for (const row of cases) { assert.ok(row.size > 0 && row.size <= 200000, JSON.stringify(row)); assert.equal(row.type, 'image/webp'); }
-    console.log('PASS compression: 8 cases, noisy portrait/landscape/tiny images, canvas and OffscreenCanvas, all <= 200000 bytes', cases.map(c => c.size));
+    for (const row of cases) { assert.ok(row.size > 0 && row.size <= 200000, JSON.stringify(row)); assert.equal(row.type, row.mobileFallback ? 'image/jpeg' : 'image/webp'); }
+    console.log('PASS compression: 10 cases including unsupported mobile WebP -> JPEG, canvas and OffscreenCanvas, all <= 200000 bytes', cases.map(c => c.size));
   } finally { await browser.close(); }
 }
 async function drive() {

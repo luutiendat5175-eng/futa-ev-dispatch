@@ -16,18 +16,21 @@ export async function prepareEvidencePhoto(file: File, stamp: EvidenceStamp): Pr
   const lines = evidenceLines(stamp);
   let blob: Blob;
   if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof createImageBitmap !== 'undefined') {
-    const worker = new Worker(new URL('./evidence.worker.ts', import.meta.url));
+    let worker: Worker | undefined;
     try {
+      worker = new Worker(new URL('./evidence.worker.ts', import.meta.url));
+      const activeWorker = worker;
       blob = await new Promise<Blob>((resolve, reject) => {
         const timer = window.setTimeout(() => reject(new Error('Nén ảnh quá thời gian.')), 30_000);
-        worker.onmessage = ({ data }) => { clearTimeout(timer); data.error ? reject(new Error(data.error)) : resolve(data.blob); };
-        worker.onerror = () => { clearTimeout(timer); reject(new Error('Không thể khởi động bộ nén ảnh.')); };
-        worker.postMessage({ file, lines });
+        activeWorker.onmessage = ({ data }) => { clearTimeout(timer); data.error ? reject(new Error(data.error)) : resolve(data.blob); };
+        activeWorker.onerror = () => { clearTimeout(timer); reject(new Error('Không thể khởi động bộ nén ảnh.')); };
+        activeWorker.postMessage({ file, lines });
       });
     } catch { blob = await fallback(file, lines); }
-    finally { worker.terminate(); }
+    finally { worker?.terminate(); }
   } else blob = await fallback(file, lines);
   if (!blob.size || blob.size > MAX_EVIDENCE_BYTES) throw new Error('Không thể nén ảnh xuống dưới 200 KB. Hãy chụp lại ảnh.');
+  if (!['image/webp', 'image/jpeg'].includes(blob.type)) throw new Error('Định dạng ảnh sau nén chưa hợp lệ. Hãy thử lại hoặc dùng trình duyệt khác.');
   const extension = blob.type === 'image/webp' ? 'webp' : 'jpg';
   return new File([blob], `${file.name.replace(/\.[^.]+$/, '')}.${extension}`, { type: blob.type });
 }

@@ -76,11 +76,18 @@ async function destination(token: string, plateValue: string) {
   const id = await folder(token, `${root}/${year}/${month}/${plate}`, m, plate);
   return { id, plate, path: `${year}/${month}/${plate}` };
 }
-async function resolvedRoot() {
+let rootCache: { key: string; value: Promise<string>; until: number } | undefined;
+async function resolvedRoot(force = false) {
   const configured = config().root;
-  const { data, error } = await createServiceRoleClient().from('drive_folders').select('folder_id').eq('path', `app-root:${configured}`).maybeSingle();
-  if (error) throw new Error('GOOGLE_DRIVE_INDEX_FAILED');
-  return (data?.folder_id as string | undefined) ?? configured;
+  if (!force && rootCache?.key === configured && rootCache.until > Date.now()) return rootCache.value;
+  const value = (async () => {
+    const { data, error } = await createServiceRoleClient().from('drive_folders').select('folder_id').eq('path', `app-root:${configured}`).maybeSingle();
+    if (error) throw new Error('GOOGLE_DRIVE_INDEX_FAILED');
+    return (data?.folder_id as string | undefined) ?? configured;
+  })();
+  rootCache = { key: configured, value, until: Date.now() + 30_000 };
+  void value.catch(() => { if (rootCache?.value === value) rootCache = undefined; });
+  return value;
 }
 export function driveErrorMessage(error: unknown) {
   const reason = error instanceof Error ? error.message : '';
@@ -98,7 +105,7 @@ export function driveErrorMessage(error: unknown) {
 export async function inspectDrive() {
   // An explicit admin health check must validate the refresh token now,
   // not merely reuse an access token cached before authorization was revoked.
-  const token = await accessToken(true), root = await resolvedRoot();
+  const token = await accessToken(true), root = await resolvedRoot(true);
   const r = await fetch(`${api}/files/${encodeURIComponent(root)}?fields=id,name,mimeType,trashed,capabilities(canAddChildren)&supportsAllDrives=true`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(12_000) });
   const b = await r.json();
   if (!r.ok) throw new Error(`GOOGLE_DRIVE_ROOT_FAILED:${b.error?.errors?.[0]?.reason ?? r.status}`);
@@ -115,6 +122,7 @@ export async function initializeDriveRoot() {
   const saved = await db.from('drive_folders').upsert({ path: `app-root:${configured}`, folder_id: b.id }, { onConflict: 'path' });
   if (saved.error) throw new Error('GOOGLE_DRIVE_INDEX_FAILED');
   folderRequests.clear();
+  rootCache = undefined;
   return inspectDrive();
 }
 export type UploadedPhoto = { id: string; size: string; mimeType: string; folderPath: string };
