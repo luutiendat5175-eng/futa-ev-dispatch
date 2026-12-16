@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 
-const maxBytes = 8 * 1024 * 1024; const types = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const maxBytes = 200_000; const types = new Set(['image/jpeg', 'image/webp']);
 const asNumber = (value: FormDataEntryValue | null) => typeof value === 'string' && Number.isFinite(Number(value)) ? Number(value) : null;
 const pathPart = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'khong-xac-dinh';
 const vietnamDate = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
@@ -15,7 +15,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const actor = await getCurrentUserContext(); const form = await request.formData(); const action = form.get('action'); const photos = form.getAll('photos').filter((item): item is File => item instanceof File && item.size > 0); const latitude = asNumber(form.get('latitude')); const longitude = asNumber(form.get('longitude'));
-    if (action !== 'in' && action !== 'out') throw new Error('Thao tác không hợp lệ.'); if (!photos.length) throw new Error('Chấm công cần ít nhất một ảnh.'); if (photos.some((photo) => photo.size > maxBytes || !types.has(photo.type))) throw new Error('Ảnh phải là JPG, PNG hoặc WebP và không quá 8 MB.'); if (latitude === null || longitude === null) throw new Error('Hãy cấp quyền GPS trước khi chấm công.');
+    if (action !== 'in' && action !== 'out') throw new Error('Thao tác không hợp lệ.'); if (!photos.length || photos.length > 5) throw new Error('Chấm công cần từ 1 đến 5 ảnh.'); if (photos.some((photo) => photo.size > maxBytes || !types.has(photo.type))) throw new Error('Mỗi ảnh sau nén phải là JPG hoặc WebP và không quá 200 KB. Hãy tải lại trang.'); if (latitude === null || longitude === null) throw new Error('Hãy cấp quyền GPS trước khi chấm công.');
     const db = createServiceRoleClient(); const { data: profile, error: profileError } = await db.from('profiles').select('employee_code,full_name').eq('id', actor.userId).single(); if (profileError || !profile) throw profileError ?? new Error('Không tìm thấy thông tin nhân viên.'); const { data: plan } = await db.from('daily_plans').select('id').order('service_date', { ascending: false }).limit(1).maybeSingle(); let session: any;
     if (action === 'in') { const result = await db.from('work_sessions').insert({ profile_id: actor.userId, daily_plan_id: plan?.id ?? null, check_in_latitude: latitude, check_in_longitude: longitude }).select().single(); if (result.error) throw result.error; session = result.data; }
     else { const result = await db.from('work_sessions').update({ checked_out_at: new Date().toISOString(), check_out_latitude: latitude, check_out_longitude: longitude }).eq('profile_id', actor.userId).is('checked_out_at', null).select().maybeSingle(); if (result.error) throw result.error; if (!result.data) throw new Error('Không có phiên làm việc đang mở.'); session = result.data; }

@@ -1,20 +1,38 @@
+import { MAX_EVIDENCE_BYTES } from './photoLimits';
 export type EvidenceStamp = { personName: string; subject: string; latitude: number; longitude: number; accuracy: number | null };
-const maxSide = 1024; const maxBytes = 700 * 1024;
-const stampText = (stamp: EvidenceStamp) => { const when = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'medium' }).format(new Date()); const gps = `${stamp.latitude.toFixed(6)}, ${stamp.longitude.toFixed(6)}${stamp.accuracy ? ` (±${Math.round(stamp.accuracy)}m)` : ''}`; return [`${stamp.subject} · ${stamp.personName}`, when, `GPS: ${gps}`]; };
-const encode = (canvas: HTMLCanvasElement, quality: number) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', quality));
-
-async function bitmap(file: File) {
-  if ('createImageBitmap' in window) return createImageBitmap(file);
-  const url = URL.createObjectURL(file); try { const image = new Image(); image.src = url; await image.decode(); return image; } finally { URL.revokeObjectURL(url); }
+function evidenceLines(stamp: EvidenceStamp) {
+  const when = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'medium' }).format(new Date());
+  return [`${stamp.subject} · ${stamp.personName}`, when, `GPS: ${stamp.latitude.toFixed(6)}, ${stamp.longitude.toFixed(6)}`];
 }
-
-/** One normal encode and at most one fallback encode; old code could encode each image four times. */
+async function fallback(file: File, lines: string[]) {
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image(); image.src = url; await image.decode();
+    const { encodeEvidence } = await import('./encodeEvidence');
+    return await encodeEvidence(image, image.naturalWidth, image.naturalHeight, lines, false);
+  } finally { URL.revokeObjectURL(url); }
+}
 export async function prepareEvidencePhoto(file: File, stamp: EvidenceStamp): Promise<File> {
-  const image = await bitmap(file); const sourceWidth = 'naturalWidth' in image ? image.naturalWidth : image.width; const sourceHeight = 'naturalHeight' in image ? image.naturalHeight : image.height; const scale = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight));
-  const canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round(sourceWidth * scale)); canvas.height = Math.max(1, Math.round(sourceHeight * scale)); const context = canvas.getContext('2d', { alpha: false }); if (!context) throw new Error('Thiết bị không hỗ trợ xử lý ảnh.');
-  context.drawImage(image, 0, 0, canvas.width, canvas.height); if ('close' in image && typeof image.close === 'function') image.close();
-  const lines = stampText(stamp); const fontSize = Math.max(14, Math.round(canvas.width / 48)); const padding = Math.round(fontSize * .7); const lineHeight = Math.round(fontSize * 1.35); const boxHeight = padding * 2 + lines.length * lineHeight; context.fillStyle = 'rgba(0,0,0,.67)'; context.fillRect(0, canvas.height - boxHeight, canvas.width, boxHeight); context.font = `600 ${fontSize}px Arial,sans-serif`; context.fillStyle = '#fff'; context.textBaseline = 'top'; lines.forEach((line, index) => context.fillText(line, padding, canvas.height - boxHeight + padding + index * lineHeight));
-  let blob = await encode(canvas, .7); if (blob && blob.size > maxBytes) blob = await encode(canvas, .52); if (!blob) throw new Error('Không thể nén ảnh.'); return new File([blob], `${file.name.replace(/\.[^.]+$/, '')}.webp`, { type: 'image/webp', lastModified: Date.now() });
+  const lines = evidenceLines(stamp);
+  let blob: Blob;
+  if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof createImageBitmap !== 'undefined') {
+    const worker = new Worker(new URL('./evidence.worker.ts', import.meta.url));
+    try {
+      blob = await new Promise<Blob>((resolve, reject) => {
+        const timer = window.setTimeout(() => reject(new Error('Nén ảnh quá thời gian.')), 30_000);
+        worker.onmessage = ({ data }) => { clearTimeout(timer); data.error ? reject(new Error(data.error)) : resolve(data.blob); };
+        worker.onerror = () => { clearTimeout(timer); reject(new Error('Không thể khởi động bộ nén ảnh.')); };
+        worker.postMessage({ file, lines });
+      });
+    } catch { blob = await fallback(file, lines); }
+    finally { worker.terminate(); }
+  } else blob = await fallback(file, lines);
+  if (!blob.size || blob.size > MAX_EVIDENCE_BYTES) throw new Error('Không thể nén ảnh xuống dưới 200 KB. Hãy chụp lại ảnh.');
+  const extension = blob.type === 'image/webp' ? 'webp' : 'jpg';
+  return new File([blob], `${file.name.replace(/\.[^.]+$/, '')}.${extension}`, { type: blob.type });
 }
-
-export async function prepareEvidencePhotos(files: File[], stamp: EvidenceStamp) { const results: File[] = []; for (const file of files) { results.push(await prepareEvidencePhoto(file, stamp)); await new Promise<void>((resolve) => window.setTimeout(resolve, 0)); } return results; }
+export async function prepareEvidencePhotos(files: File[], stamp: EvidenceStamp) {
+  const result: File[] = [];
+  for (let i = 0; i < files.length; i += 2) result.push(...await Promise.all(files.slice(i, i + 2).map(file => prepareEvidencePhoto(file, stamp))));
+  return result;
+}

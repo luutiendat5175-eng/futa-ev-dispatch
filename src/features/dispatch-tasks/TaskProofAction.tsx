@@ -1,9 +1,69 @@
 'use client';
-import { useEffect,useRef,useState } from 'react'; import type { UserRole } from '@/domain/task/taskStateMachine'; import { authFetch } from '@/infrastructure/auth/authFetch'; import { prepareEvidencePhotos } from '@/features/evidence/prepareEvidencePhotos'; import { canPerform } from '@/shared/permissions/permissionMatrix';
-const NEXT:Record<string,{status:string;label:string}>={chua_sac:{status:'nhan_xe_dau_ben',label:'Nhận xe'},nhan_xe_dau_ben:{status:'giao_tram_sac',label:'Giao trạm sạc'},giao_tram_sac:{status:'nhan_tram_sac',label:'Nhận xe trạm sạc'},nhan_tram_sac:{status:'hoan_thanh',label:'Trả xe'},giao_dau_ben:{status:'hoan_thanh',label:'Hoàn tất trả xe'}};
-const ROLLBACK=[['chua_sac','Chưa nhận xe'],['nhan_xe_dau_ben','Đã nhận xe'],['giao_tram_sac','Giao trạm sạc'],['nhan_tram_sac','Nhận xe trạm sạc'],['giao_dau_ben','Đã trả xe'],['hoan_thanh','Hoàn thành']]; type Actor={userId:string;role:UserRole;fullName:string}|null; type Props={taskId:string;status:string;assignedUserId:string|null;actor:Actor;vehiclePlate:string|null;startPhotoPicker?:boolean;autoOpenCamera?:boolean;claimOnSubmit?:boolean;onSuccess?:()=>void|Promise<void>};
-export function TaskProofAction({taskId,status,assignedUserId,actor,vehiclePlate,startPhotoPicker=false,autoOpenCamera=false,claimOnSubmit=false,onSuccess}:Props){const[busy,setBusy]=useState(false),[message,setMessage]=useState<string|null>(null),[files,setFiles]=useState<File[]>([]),[photos,setPhotos]=useState(startPhotoPicker),[rollback,setRollback]=useState(status);const cameraInput=useRef<HTMLInputElement>(null),uploadInput=useRef<HTMLInputElement>(null);const next=NEXT[status],driver=actor?.role==='lai_xe',mine=!!actor&&assignedUserId===actor.userId,canTakeAtStation=driver&&status==='giao_tram_sac'&&Boolean(next),canClaimWithProof=driver&&status==='chua_sac'&&!assignedUserId,canProcess=Boolean(driver&&next&&(mine||canTakeAtStation||canClaimWithProof)),canRollback=Boolean(actor&&canPerform(actor.role,'rollback_trang_thai'));
-useEffect(()=>{setRollback(status);setMessage(null);setFiles([]);setPhotos(startPhotoPicker)},[status,startPhotoPicker]);useEffect(()=>{if(autoOpenCamera&&photos)window.setTimeout(()=>cameraInput.current?.click(),0)},[autoOpenCamera,photos]);const addFiles=(selected:FileList|null)=>{if(selected?.length)setFiles(old=>[...old,...Array.from(selected)])};const claim=async()=>{const r=await authFetch(`/api/v1/tasks/${taskId}/claim`,{method:'POST'}),b=await r.json();if(!r.ok)throw new Error(b.error?.message??'Không thể nhận task.')};const claimOnly=async()=>{setBusy(true);try{await claim();setMessage('Đã nhận xe. Đang cập nhật danh sách…');await onSuccess?.()}catch(error){setMessage(error instanceof Error?error.message:'Không thể nhận task.')}finally{setBusy(false)}};
-const uploadToDrive=async(prepared:File[])=>{const ids:string[]=[];for(const file of prepared){const session=await authFetch('/api/v1/drive/task-upload-session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({taskId,plate:vehiclePlate??'chua-co-bien-so',status,mimeType:file.type})}),body=await session.json();if(!session.ok)throw new Error(body.error?.message??'Không tạo được phiên tải ảnh Google Drive.');const put=await fetch(body.uploadUrl,{method:'PUT',headers:{'Content-Type':file.type},body:file});const uploaded=await put.json();if(!put.ok||!uploaded.id)throw new Error('Tải ảnh lên Google Drive không thành công.');ids.push(uploaded.id)}return ids};
-const submit=()=>{if(!files.length||!next){setMessage('Chọn ít nhất một ảnh.');return}if(!navigator.geolocation){setMessage('Thiết bị không hỗ trợ GPS.');return}setBusy(true);navigator.geolocation.getCurrentPosition(async position=>{try{const stateResponse=await authFetch(`/api/v1/tasks/${taskId}/state`,{cache:'no-store'}),current=await stateResponse.json();if(!stateResponse.ok)throw new Error(current.error?.message??'Không kiểm tra được trạng thái task.');if(current.status!==status){await onSuccess?.();throw new Error('Task đã được cập nhật trên thiết bị khác. Danh sách vừa được đồng bộ; hãy kiểm tra lại thẻ xe.')}setMessage('Đang tối ưu ảnh…');const prepared=await prepareEvidencePhotos(files,{personName:actor?.fullName??'Nhân viên',subject:`Xe ${vehiclePlate??'—'}`,latitude:position.coords.latitude,longitude:position.coords.longitude,accuracy:position.coords.accuracy});setMessage('Đang tải ảnh trực tiếp lên Google Drive…');const driveFileIds=await uploadToDrive(prepared);setMessage('Đang xác nhận và lưu trạng thái…');const form=new FormData();driveFileIds.forEach(id=>form.append('driveFileIds',id));form.set('nextStatus',next.status);form.set('latitude',String(position.coords.latitude));form.set('longitude',String(position.coords.longitude));form.set('accuracy',String(position.coords.accuracy));const r=await authFetch(`/api/v1/tasks/${taskId}/transition`,{method:'POST',body:form}),b=await r.json();if(!r.ok){if(r.status===409)await onSuccess?.();throw new Error(b.error?.message??'Không thể cập nhật.')}setFiles([]);setPhotos(false);setMessage(`Đã lưu ${b.photoCount} ảnh.`);await onSuccess?.()}catch(error){setMessage(error instanceof Error?error.message:'Không thể xử lý ảnh.')}finally{setBusy(false)}},()=>{setBusy(false);setMessage('Cần cấp quyền GPS chính xác.')},{enableHighAccuracy:true,timeout:10000,maximumAge:30000})};
-const doRollback=async()=>{setBusy(true);try{const r=await authFetch(`/api/v1/tasks/${taskId}/rollback`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({targetStatus:rollback})}),b=await r.json();setMessage(r.ok?'Đã rollback, ảnh và lịch sử cũ vẫn được giữ.':b.error?.message??'Không thể rollback.');await onSuccess?.()}finally{setBusy(false)}};if(!actor)return <span className="task-note">Đang xác minh phiên…</span>;return <div className="task-action">{canProcess&&(photos?<div className="photo-picker"><input ref={cameraInput} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={e=>addFiles(e.target.files)}/><input ref={uploadInput} className="visually-hidden" type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={e=>addFiles(e.target.files)}/><div className="photo-actions"><button type="button" onClick={()=>cameraInput.current?.click()}>Chụp ảnh</button><button type="button" onClick={()=>uploadInput.current?.click()}>Chọn / tải ảnh</button></div><div className="photo-list">{files.map((file,index)=><span key={`${file.name}${index}`}>{file.name}<button type="button" onClick={()=>setFiles(old=>old.filter((_,item)=>item!==index))}>×</button></span>)}</div><button className="task-button task-button-primary" disabled={!files.length||busy} onClick={submit}>{busy?'Đang xử lý…':`${next.label} (${files.length} ảnh)`}</button></div>:<button className="task-button task-button-primary" disabled={busy} onClick={()=>setPhotos(true)}>{next.label}</button>)}{canRollback&&<div className="rollback-box"><select value={rollback} onChange={e=>setRollback(e.target.value)}>{ROLLBACK.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select><button className="task-button" disabled={busy||rollback===status} onClick={doRollback}>Rollback</button></div>}{message&&<span className="task-note">{message}</span>}</div>}
+import { useEffect, useRef, useState } from 'react';
+import type { UserRole } from '@/domain/task/taskStateMachine';
+import { authFetch } from '@/infrastructure/auth/authFetch';
+import { useEvidencePreparation } from '@/features/evidence/useEvidencePreparation';
+import { MAX_EVIDENCE_PHOTOS } from '@/features/evidence/photoLimits';
+import { canPerform } from '@/shared/permissions/permissionMatrix';
+const NEXT: Record<string, { status: string; label: string }> = {
+  chua_sac: { status: 'nhan_xe_dau_ben', label: 'Nhận xe' }, nhan_xe_dau_ben: { status: 'giao_tram_sac', label: 'Giao trạm sạc' },
+  giao_tram_sac: { status: 'nhan_tram_sac', label: 'Nhận xe trạm sạc' }, nhan_tram_sac: { status: 'hoan_thanh', label: 'Trả xe' }, giao_dau_ben: { status: 'hoan_thanh', label: 'Hoàn tất trả xe' },
+};
+const ROLLBACK = [['chua_sac', 'Chưa nhận xe'], ['nhan_xe_dau_ben', 'Đã nhận xe'], ['giao_tram_sac', 'Giao trạm sạc'], ['nhan_tram_sac', 'Nhận xe trạm sạc'], ['giao_dau_ben', 'Đã trả xe'], ['hoan_thanh', 'Hoàn thành']];
+type Actor = { userId: string; role: UserRole; fullName: string } | null;
+type Props = { taskId: string; status: string; assignedUserId: string | null; actor: Actor; vehiclePlate: string | null; startPhotoPicker?: boolean; autoOpenCamera?: boolean; claimOnSubmit?: boolean; onSuccess?: () => void | Promise<void> };
+export function TaskProofAction({ taskId, status, assignedUserId, actor, vehiclePlate, startPhotoPicker = false, autoOpenCamera = false, onSuccess }: Props) {
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null), [files, setFiles] = useState<File[]>([]),
+    [photos, setPhotos] = useState(startPhotoPicker), [rollback, setRollback] = useState(status);
+  const camera = useRef<HTMLInputElement>(null), upload = useRef<HTMLInputElement>(null), lock = useRef(false);
+  const next = NEXT[status], driver = actor?.role === 'lai_xe', mine = actor && assignedUserId === actor.userId;
+  const canProcess = driver && next && (mine || status === 'giao_tram_sac' || (status === 'chua_sac' && !assignedUserId));
+  const canRollback = actor && canPerform(actor.role, 'rollback_trang_thai');
+  const { getPrepared, preparationNotice } = useEvidencePreparation(files, actor?.fullName ?? 'Nhân viên', `Xe ${vehiclePlate ?? '—'}`);
+  useEffect(() => { setRollback(status); setMessage(null); setFiles([]); setPhotos(startPhotoPicker); }, [status, startPhotoPicker]);
+  useEffect(() => { if (autoOpenCamera && photos) { const t = window.setTimeout(() => camera.current?.click(), 0); return () => clearTimeout(t); } }, [autoOpenCamera, photos]);
+  function add(selected: FileList | null) {
+    if (!selected?.length || busy) return;
+    setFiles(old => [...old, ...Array.from(selected)].slice(0, MAX_EVIDENCE_PHOTOS));
+    if (files.length + selected.length > MAX_EVIDENCE_PHOTOS) setMessage('Mỗi thao tác tối đa 5 ảnh.');
+    if (camera.current) camera.current.value = ''; if (upload.current) upload.current.value = '';
+  }
+  async function submit() {
+    if (lock.current || !files.length || !next) return;
+    lock.current = true; setBusy(true); setMessage('Đang chuẩn bị và tải ảnh…');
+    try {
+      const { prepared, position } = await getPrepared();
+      const body = new FormData(); prepared.forEach(file => body.append('photos', file)); body.set('nextStatus', next.status);
+      body.set('latitude', String(position.coords.latitude)); body.set('longitude', String(position.coords.longitude)); body.set('accuracy', String(position.coords.accuracy));
+      const response = await authFetch(`/api/v1/tasks/${taskId}/transition`, { method: 'POST', body });
+      const data = await response.json();
+      if (!response.ok) {
+        if (response.status === 409) await onSuccess?.();
+        throw new Error(data.error?.message ?? 'Không thể xác nhận thao tác.');
+      }
+      setFiles([]); setPhotos(false); setMessage(`Đã ghi nhận · ${data.photoCount} ảnh đã lưu Drive.`);
+      void Promise.resolve(onSuccess?.()).catch(() => setMessage('Đã lưu ảnh và thao tác. Hãy tải lại danh sách để xem cập nhật.'));
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Chưa lưu được ảnh, hãy thử lại.'); }
+    finally { lock.current = false; setBusy(false); }
+  }
+  async function doRollback() {
+    setBusy(true);
+    try {
+      const response = await authFetch(`/api/v1/tasks/${taskId}/rollback`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targetStatus: rollback }) });
+      const data = await response.json(); setMessage(response.ok ? 'Đã rollback, giữ nguyên ảnh và lịch sử.' : data.error?.message); await onSuccess?.();
+    } finally { setBusy(false); }
+  }
+  if (!actor) return <span className="task-note">Đang xác minh phiên…</span>;
+  return <div className="task-action">
+    {canProcess && (photos ? <div className="photo-picker">
+      <input ref={camera} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={e => add(e.target.files)} />
+      <input ref={upload} className="visually-hidden" type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={e => add(e.target.files)} />
+      <div className="photo-actions"><button disabled={busy} onClick={() => camera.current?.click()}>Chụp ảnh</button><button disabled={busy} onClick={() => upload.current?.click()}>Chọn / tải ảnh</button></div>
+      <div className="photo-list">{files.map((file, i) => <span key={`${file.name}-${i}`}>{file.name}<button disabled={busy} onClick={() => setFiles(old => old.filter((_, n) => n !== i))}>×</button></span>)}</div>
+      <span className="task-note" aria-live="polite">{preparationNotice}</span>
+      <button className="task-button task-button-primary" disabled={!files.length || busy} onClick={() => void submit()}>{busy ? 'Đang lưu…' : `${next.label} (${files.length} ảnh)`}</button>
+    </div> : <button className="task-button task-button-primary" disabled={busy} onClick={() => setPhotos(true)}>{next.label}</button>)}
+    {canRollback && <div className="rollback-box"><select disabled={busy} value={rollback} onChange={e => setRollback(e.target.value)}>{ROLLBACK.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><button className="task-button" disabled={busy || rollback === status} onClick={() => void doRollback()}>Rollback</button></div>}
+    {message && <span role="status" className="task-note">{message}</span>}
+  </div>;
+}

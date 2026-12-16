@@ -1,0 +1,65 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const Module = require('node:module');
+const ts = require('typescript');
+
+async function compression() {
+  const { chromium } = require('playwright');
+  const browser = await chromium.launch({ headless: true, channel: 'msedge' });
+  try {
+    const page = await browser.newPage();
+    const source = fs.readFileSync('src/features/evidence/encodeEvidence.ts', 'utf8').replace(/^import .*;\r?\n/, 'const MAX_EVIDENCE_BYTES = 200000;\n').replace('export async function', 'async function');
+    const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    await page.addScriptTag({ content: `${js}\nglobalThis.encodeEvidence = encodeEvidence;` });
+    const cases = await page.evaluate(async () => {
+      const results = [];
+      for (const [w, h] of [[4000, 3000], [3000, 4000], [640, 480], [8, 8]]) {
+        const source = document.createElement('canvas'); source.width = w; source.height = h;
+        const ctx = source.getContext('2d'), pixels = ctx.createImageData(w, h);
+        let seed = 17;
+        for (let i = 0; i < pixels.data.length; i += 4) { seed = (seed * 1664525 + 1013904223) >>> 0; pixels.data[i] = seed & 255; pixels.data[i+1] = seed >>> 8 & 255; pixels.data[i+2] = seed >>> 16 & 255; pixels.data[i+3] = 255; }
+        ctx.putImageData(pixels, 0, 0);
+        for (const worker of [false, true]) {
+          const blob = await globalThis.encodeEvidence(source, w, h, ['Xe 50E12345 · Nhân viên', '16/12/2026', 'GPS: 10.123, 106.123'], worker);
+          const bitmap = await createImageBitmap(blob);
+          results.push({ w, h, worker, size: blob.size, type: blob.type, outputWidth: bitmap.width }); bitmap.close();
+        }
+      }
+      return results;
+    });
+    for (const row of cases) { assert.ok(row.size > 0 && row.size <= 200000, JSON.stringify(row)); assert.equal(row.type, 'image/webp'); }
+    console.log('PASS compression: 8 cases, noisy portrait/landscape/tiny images, canvas and OffscreenCanvas, all <= 200000 bytes', cases.map(c => c.size));
+  } finally { await browser.close(); }
+}
+async function drive() {
+  const mappings = new Map(); let tokenCalls = 0, folders = 0, uploads = 0;
+  const db = { from() { return {
+    select() { return { eq(_field, key) { return { maybeSingle: async () => ({ data: mappings.has(key) ? { folder_id: mappings.get(key) } : null }), single: async () => ({ data: { folder_id: mappings.get(key) } }) }; } }; },
+    async upsert(row) { if (!mappings.has(row.path)) mappings.set(row.path, row.folder_id); return {}; },
+  }; } };
+  const filename = path.resolve('src/infrastructure/google-drive/server.ts'), mod = new Module(filename, module);
+  mod.filename = filename; mod.paths = Module._nodeModulePaths(path.dirname(filename));
+  mod.require = name => name === 'server-only' ? {} : name.includes('supabase/server') ? { createServiceRoleClient: () => db } : name.includes('photoLimits') ? { MAX_EVIDENCE_BYTES: 200000 } : require(name);
+  mod._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText, filename);
+  const savedFetch = global.fetch;
+  const keys = ['GOOGLE_DRIVE_CLIENT_ID', 'GOOGLE_DRIVE_CLIENT_SECRET', 'GOOGLE_DRIVE_REFRESH_TOKEN', 'GOOGLE_DRIVE_ROOT_FOLDER_ID'];
+  const oldEnv = keys.map(k => process.env[k]); keys.forEach(k => process.env[k] = 'test-only');
+  global.fetch = async (url, init) => {
+    if (url.includes('oauth2')) { tokenCalls++; return Response.json({ access_token: 'fake-token', expires_in: 3600 }); }
+    if (url.includes('uploadType=multipart')) {
+      uploads++; assert.match(init.headers['Content-Type'], /^multipart\/related; boundary=/);
+      const content = await init.body.text(); assert.match(content, /Content-Type: application\/json/); assert.match(content, /Content-Type: image\/webp/);
+      return Response.json({ id: `file-${uploads}`, size: '100', mimeType: 'image/webp' });
+    }
+    folders++; return Response.json({ id: `folder-${folders}` });
+  };
+  try {
+    const photo = new File([new Uint8Array(100)], 'photo.webp', { type: 'image/webp' });
+    const input = { taskId: 'task', plate: '50E12345', status: 'giao_tram_sac', photos: [photo, photo, photo, photo, photo] };
+    const first = await mod.exports.uploadTaskPhotos(input), second = await mod.exports.uploadTaskPhotos({ ...input, photos: [photo] });
+    assert.equal(first.length, 5); assert.equal(second.length, 1); assert.equal(tokenCalls, 1); assert.equal(folders, 3); assert.equal(uploads, 6);
+    console.log('PASS Drive: correct multipart, one OAuth exchange and three folder resolutions reused across 6 uploads');
+  } finally { global.fetch = savedFetch; keys.forEach((key, i) => oldEnv[i] === undefined ? delete process.env[key] : process.env[key] = oldEnv[i]); }
+}
+compression().then(drive).catch(error => { console.error(error); process.exitCode = 1; });
