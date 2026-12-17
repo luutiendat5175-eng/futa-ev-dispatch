@@ -4,7 +4,7 @@ Chạy lần lượt `202612170001_vehicle_readiness_and_charging.sql` và `2026
 
 ## Báo hết ca và xác nhận tại bãi
 
-1. Lái xe buýt đã đỗ xe rồi gửi Form. Phản hồi khớp biển số và ngày vận doanh, có bãi dự kiến theo PA, tự đưa xe vào bộ lọc **Sẵn sàng nhận**. Trước đó, dòng xe chưa nhận hiển thị mờ với nhãn **Chờ báo hết ca**.
+1. Lái xe buýt đỗ xe rồi gửi Form. Dòng xe **Chưa nhận** hiển thị mờ cho đến khi có phản hồi khớp biển số và ngày vận doanh, sau đó trở lại màu trạng thái bình thường.
 2. Nếu phát hiện xe sai bãi, điều phối trong phạm vi trạm bấm **Báo sai bãi**. Một phản hồi Form lặp lại vẫn giữ dấu này. Điều phối chọn **Gỡ đánh dấu** sau khi xử lý.
 3. Khi kế hoạch bật yêu cầu báo hết ca, các đường nhận xe tại bãi kiểm tra phía máy chủ cả lúc chuẩn bị và lúc xác nhận nhận xe. Trạng thái bàn giao do Form ghi nhận, bãi hiện trên app là bãi dự kiến theo PA.
 4. Khi Google Sheet tạm gián đoạn, có thể dùng Excel hoặc CSV được phép tải. Trong **Bảng tài → Nhập báo hết ca hoặc trạng thái sạc**, chọn **Google Sheet báo hết ca**, đối chiếu rồi bấm **Lưu xe khớp**. File nhận cặp cột **Dấu thời gian** và **BIỂN** của nguồn hiện tại, cũng hỗ trợ **Thời gian thao tác** và **Biển số xe**.

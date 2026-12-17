@@ -32,8 +32,7 @@ const formatTime = (value: string) => new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit',
 }).format(new Date(value));
 const locationClass = (location: string) => location === 'Đã sạc' ? 'roster-charged' : location === 'Chưa nhận' ? 'roster-waiting' : location === 'Đang về sạc' ? 'roster-outbound' : location === 'Đang trả xe' ? 'roster-returning' : '';
-const readyAtDepot = (row: Row) => row.location === 'Chưa nhận' && row.signals?.readyAtDepot === true;
-const fadedAtDepot = (row: Row) => row.location === 'Chưa nhận' && Boolean(row.signals) && !readyAtDepot(row);
+const fadedAtDepot = (row: Row) => row.location === 'Chưa nhận' && row.signals != null && !row.signals.reportAt;
 
 export function DutyRosterBoard({ query, view = 'roster' }: { query: string; view?: 'roster' | 'balance' }) {
   const [depotFilter, setDepotFilter] = useState<string[]>([]);
@@ -46,8 +45,8 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [plan, setPlan] = useState<SignalPlan | null>(null);
+  const [handoverFeedActive, setHandoverFeedActive] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [readyOnly, setReadyOnly] = useState(false);
   const [checking, setChecking] = useState<string | null>(null);
   const [signalError, setSignalError] = useState('');
   const [now, setNow] = useState(() => Date.now());
@@ -68,6 +67,7 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
         if (!rosterResponse.ok) throw new Error(roster.error?.message ?? 'Không tải được Bảng tài.');
         setRoutes(roster.routes ?? []);
         setPlan(roster.plan ?? null);
+        setHandoverFeedActive(roster.handoverFeedActive === true);
         if (actorResponse.ok) {
           const actor = await actorResponse.json();
           if (active) setRole(actor?.role ?? '');
@@ -116,16 +116,14 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
       const { soc, state, observedAt, source } = signals.charging;
       return <><b>{chargingLabel(state, observedAt, now)} · {soc === null ? 'Chưa có % pin' : `${soc}%`}</b><small className={styles.signalNote}>{source === 'excel' ? 'Ghi nhận từ Excel' : 'Đồng bộ'} {formatTime(observedAt)}</small></>;
     }
-    if (row.location !== 'Chưa nhận' || !signals) return row.location;
-    if (!signals.reportAt) return 'Chờ báo hết ca';
+    if (row.location !== 'Chưa nhận' || !signals?.reportAt || !row.taskId || !row.depotId || (role !== 'admin' && role !== 'dieu_phoi')) return row.location;
     const decision = signals.depotDecision;
     return <>
-      <b>{signals.readyAtDepot ? 'Đã báo hết ca · Sẵn sàng nhận' : decision === 'wrong_depot' ? 'Sai bãi · chờ điều phối' : decision === 'revoked' ? 'Đang giữ xe' : 'Đã báo hết ca · Thiếu bãi theo PA'}</b>
-      <small className={styles.signalNote}>{row.depotName} · Báo lúc {formatTime(signals.reportAt)}</small>
-      {(role === 'admin' || role === 'dieu_phoi') && row.taskId && row.depotId && <div className={styles.signalActions}>
+      {row.location}
+      <div className={styles.signalActions}>
         {(decision === 'wrong_depot' || decision === 'revoked') && <button disabled={checking !== null} onClick={() => void checkDepot(row, 'confirmed')}>Gỡ đánh dấu</button>}
         {decision !== 'wrong_depot' && <button disabled={checking !== null} onClick={() => void checkDepot(row, 'wrong_depot')}>Báo sai bãi</button>}
-      </div>}
+      </div>
     </>;
   }
 
@@ -135,7 +133,6 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
     (!depotFilter.length || (row.depotId !== null && depotFilter.includes(row.depotId))) &&
     (!stationFilter || row.chargingStation === stationFilter) &&
     (!query || `${row.licensePlate} ${routeCode} ${row.chargingStation} ${row.depotName}`.toLowerCase().includes(query.toLowerCase()));
-  const matches = (row: Row, routeCode: string) => matchesBase(row, routeCode) && (!locationFilter || row.location === locationFilter) && (!readyOnly || readyAtDepot(row));
 
   const scopedRows = useMemo<DetailRow[]>(() => routes.flatMap((route) =>
     (!routeFilter || route.routeCode === routeFilter)
@@ -149,9 +146,9 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
     .filter((route) => !routeFilter || route.routeCode === routeFilter)
     .map((route) => ({
       ...route,
-      ends: route.ends.map((end) => ({ ...end, rows: end.rows.filter((row) => matches(row, route.routeCode)) })).filter((end) => end.rows.length),
+      ends: route.ends.map((end) => ({ ...end, rows: end.rows.filter((row) => matchesBase(row, route.routeCode)) })).filter((end) => end.rows.length),
     }))
-    .filter((route) => route.ends.length), [routes, routeFilter, stationFilter, locationFilter, query, depotFilter, readyOnly]);
+    .filter((route) => route.ends.length), [routes, routeFilter, stationFilter, query, depotFilter]);
 
   const statusCounts = useMemo(() => new Map(locations.map((location) => [location, scopedRows.filter((row) => row.location === location).length])), [scopedRows]);
   const balanceGroups = useMemo<BalanceGroup[]>(() => {
@@ -175,10 +172,6 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
       </div>}
     </div>
     <DepotMultiFilter options={depots} selected={depotFilter} onChange={(ids) => { setDepotFilter(ids); setExpandedGroup(null); }} />
-    {view === 'roster' && plan && <div className={styles.statusFilters}>
-      <button type="button" className={readyOnly ? styles.active : ''} aria-pressed={readyOnly} onClick={() => setReadyOnly(value => !value)}>Sẵn sàng nhận ({scopedRows.filter(readyAtDepot).length})</button>
-      <button type="button" onClick={reload}>Làm mới</button>
-    </div>}
     {view === 'roster' && (role === 'admin' || role === 'dieu_phoi') && plan && <VehicleSignalControls key={plan.id} plan={plan} reload={reload} canChangeGate={role === 'admin'} />}
     {signalError && <p role="alert" className="dashboard-error">{signalError}</p>}
     {view === 'balance' && <section className={styles.balance} aria-labelledby="roster-balance-title">
@@ -203,7 +196,7 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
     </section>}
     {error && <p className="dashboard-error">{error}</p>}
     {view === 'roster' && (loading ? <p>Đang tải Bảng tài…</p> : <div className="roster-scroll">
-      {filtered.map((route) => <section className="route-table" key={route.routeCode}><h3>Tuyến {route.routeCode}</h3>{route.ends.map((end, endIndex) => <div key={`${end.name}-${endIndex}`}><h4>{end.name}</h4><table><thead><tr><th>STT</th><th>Giờ XB</th><th>BSX</th><th>Ưu tiên</th><th>Trạm sạc</th><th>Vị trí hiện tại</th></tr></thead><tbody>{end.rows.map((row, index) => <tr key={row.scheduleId} className={`${locationClass(row.location)} ${fadedAtDepot(row) ? styles.awaitingShiftReport : ''}`}><td>{row.sequence ?? index + 1}</td><td>{formatTime(row.departureAt)}</td><td>{row.licensePlate}</td><td>Ưu tiên {row.priority}</td><td>{row.chargingStation}</td><td className={styles.signalCell}>{vehicleLocation(row)}</td></tr>)}</tbody></table></div>)}</section>)}
+      {filtered.map((route) => <section className="route-table" key={route.routeCode}><h3>Tuyến {route.routeCode}</h3>{route.ends.map((end, endIndex) => <div key={`${end.name}-${endIndex}`}><h4>{end.name}</h4><table><thead><tr><th>STT</th><th>Giờ XB</th><th>BSX</th><th>Ưu tiên</th><th>Trạm sạc</th><th>Vị trí hiện tại</th></tr></thead><tbody>{end.rows.map((row, index) => <tr key={row.scheduleId} className={`${locationClass(row.location)} ${handoverFeedActive && fadedAtDepot(row) ? styles.awaitingShiftReport : ''}`}><td>{row.sequence ?? index + 1}</td><td>{formatTime(row.departureAt)}</td><td>{row.licensePlate}</td><td>Ưu tiên {row.priority}</td><td>{row.chargingStation}</td><td className={styles.signalCell}>{vehicleLocation(row)}</td></tr>)}</tbody></table></div>)}</section>)}
       {!filtered.length && <p>Không có xe phù hợp với bộ lọc.</p>}
     </div>)}
   </section>;

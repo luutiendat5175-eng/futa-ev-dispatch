@@ -22,10 +22,10 @@ export async function GET() {
   if (signalSchemaMissing(planError)) return NextResponse.json({ error: { message: 'Cần chạy migration 202612170001 để hiển thị trạng thái xe.' } }, { status: 503 });
   if (planError) throw planError;
   if (!plan) return NextResponse.json({ routes: [] });
-  const [schedules, tasks, signalFor] = await Promise.all([
+  const [schedules, tasks, { handoverFeedActive, signalFor }] = await Promise.all([
     readSignalPages<ScheduleRow>((a,b) => db.from('daily_vehicle_schedules').select('id,vehicle_id,earliest_departure_at,lct_at,roster_sequence,plan_route_end_id,plan_route_ends(route_code,route_name,route_end_name,charging_station_id,overnight_depot_id,depots(name),charging_stations(name)),vehicles(license_plate)').eq('daily_plan_id', plan.id).order('id').range(a,b)),
     readSignalPages<TaskRow>((a,b) => db.from('dispatch_tasks').select('id,daily_vehicle_schedule_id,status,updated_at').eq('daily_plan_id', plan.id).eq('task_type','di_chuyen').neq('status','qua_han').order('id').range(a,b)),
-    loadVehicleSignals(plan.id),
+    loadVehicleSignals(plan.id, plan.service_date),
   ]);
 
   let permittedStationIds: Set<string> | null = null;
@@ -73,7 +73,7 @@ export async function GET() {
       taskId: task?.id, signals: signalFor(row.vehicle_id, endInfo.overnight_depot_id, endInfo.charging_station_id, location === 'Trạm sạc' ? task?.updated_at : null) });
   }
   const routeNumber = (code: string) => Number(code.replace(/\D/g, '')) || Number.MAX_SAFE_INTEGER;
-  return NextResponse.json({ plan, routes: [...groups.values()].sort((a, b) => routeNumber(a.routeCode) - routeNumber(b.routeCode) || a.routeCode.localeCompare(b.routeCode)).map((route) => ({ ...route, ends: [...route.ends.values()].map((end) => {
+  return NextResponse.json({ plan, handoverFeedActive, routes: [...groups.values()].sort((a, b) => routeNumber(a.routeCode) - routeNumber(b.routeCode) || a.routeCode.localeCompare(b.routeCode)).map((route) => ({ ...route, ends: [...route.ends.values()].map((end) => {
     const rows = (end.rows as { sequence: number | null; departureAt: string }[]).sort((a, b) => (a.sequence ?? Number.MAX_SAFE_INTEGER) - (b.sequence ?? Number.MAX_SAFE_INTEGER) || a.departureAt.localeCompare(b.departureAt));
     return { ...end, rows: rows.map((row, index) => ({ ...row, sequence: index + 1 })) };
   }) })) });
