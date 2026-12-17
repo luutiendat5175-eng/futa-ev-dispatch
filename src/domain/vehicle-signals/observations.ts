@@ -3,6 +3,9 @@ export const textKey = (value: unknown) => String(value ?? '').trim().toLowerCas
   .replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[^a-z0-9]+/g, ' ').trim();
 export const stationKey = (value: unknown) => textKey(value).replace(/^(tram sac|tram|futa ev) /, '').replace(/ (station|tram sac)$/, '');
 
+export const reportTimeHeadings = ['thoi gian thao tac', 'dau thoi gian', 'timestamp', 'thoi gian gui', 'thoi gian'];
+export const vehiclePlateHeadings = ['bien so xe', 'bien so', 'bien', 'bsx', 'bks'];
+
 export function sourceTime(value: unknown): string | null {
   const text = String(value ?? '').trim();
   const local = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:\s*-\s*|[ ,]+)(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
@@ -38,6 +41,7 @@ export function sourceSoc(value: unknown): number | null | undefined {
 
 export type VehicleSignals = {
   reportAt: string | null;
+  readyAtDepot: boolean;
   depotDecision: 'confirmed' | 'wrong_depot' | 'revoked' | null;
   checkedAt: string | null;
   charging: { state: 'charging' | 'finished'; soc: number | null; observedAt: string; source: string } | null;

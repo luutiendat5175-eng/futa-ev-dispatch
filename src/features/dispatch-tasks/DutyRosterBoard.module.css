@@ -10,3 +10,5 @@
 .signalTools :is(button,select,input){max-width:100%;font:inherit}
 .signalTools button{border:1px solid #0f766e;border-radius:6px;padding:6px 8px;background:transparent;color:inherit;cursor:pointer}
 .signalTools button:disabled{opacity:.5;cursor:default}
+.awaitingShiftReport{opacity:.57}
+.awaitingShiftReport:focus-within{opacity:.88}

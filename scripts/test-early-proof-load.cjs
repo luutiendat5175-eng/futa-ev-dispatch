@@ -28,7 +28,7 @@ async function bootstrap() {
     create function public.record_priority_violation_for_claim(uuid,uuid) returns void language sql as $$ select $$;`);
   await pg.exec(fn('supabase/migrations/202608160019_operating_date_and_claim_repair.sql','can_access_station'));
   for (const name of ['claim_dispatch_task','transition_dispatch_task']) await pg.exec(fn('supabase/migrations/202608190023_fast_turnaround_and_attendance.sql',name));
-  for (const file of ['202612080001_google_drive_photo_index.sql','202612160001_atomic_drive_task_proof.sql','202612160002_early_photo_upload.sql','202612160003_single_photo_operation.sql','202612170001_vehicle_readiness_and_charging.sql']) await pg.exec(fs.readFileSync(`supabase/migrations/${file}`,'utf8'));
+  for (const file of ['202612080001_google_drive_photo_index.sql','202612160001_atomic_drive_task_proof.sql','202612160002_early_photo_upload.sql','202612160003_single_photo_operation.sql','202612170001_vehicle_readiness_and_charging.sql','202612170002_automatic_shift_reports.sql']) await pg.exec(fs.readFileSync(`supabase/migrations/${file}`,'utf8'));
 }
 const rpcParams = {
   get_open_photo_operation: ['p_actor_id'], open_photo_operation: ['p_actor_id','p_task_id','p_expected_status'], cancel_photo_operation: ['p_actor_id','p_operation_id'],
@@ -181,15 +181,16 @@ async function vehicleSignals(){
     const deniedImport=await pg.query('select public.import_vehicle_signals($1,$2,$3::jsonb,$4) as count',[plan,'handover',JSON.stringify([{vehicle_id:vehicle,reported_at:'2098-12-31T15:01:00Z'}]),foreignManager.actor]);
     assert.equal(deniedImport.rows[0].count,0,'A coordinator cannot import data for a different station');
     assert.equal((await save('handover',[{vehicle_id:vehicle,reported_at:reportAt}])).rows[0].count,0);
-    assert.equal((await begin(driver)).status,409,'A form alone does not verify the depot');
+    assert.equal((await begin(driver)).status,200,'A matched form should make the vehicle available automatically');
     await assert.rejects(check(foreignManager.actor,'confirmed'),/HANDOVER_FORBIDDEN/);
-    await check(manager.actor,'wrong_depot'); assert.equal((await begin(driver)).status,409);
+    await check(manager.actor,'wrong_depot'); assert.equal((await pg.query("select public.vehicle_handover_status($1,$2,$3)->>'ready' as ready",[plan,vehicle,depot])).rows[0].ready,'false');
     await check(manager.actor,'confirmed'); const opened=await begin(driver);assert.equal(opened.status,200);
     await check(manager.actor,'revoked');assert.equal((await upload(driver,0,opened.body.operation.id)).status,409);
     await check(manager.actor,'confirmed');const proof=await upload(driver,0,opened.body.operation.id);assert.equal(proof.status,200);
+    await check(manager.actor,'wrong_depot');
     const newer='2098-12-31T15:01:00Z';await save('handover',[{vehicle_id:vehicle,reported_at:newer}]);
     const confirm={...confirmBody([proof.body.uploadId]),operationId:opened.body.operation.id};
-    assert.equal((await post(driver.actor,driver.task,'confirm',confirm)).status,409,'A newer form invalidates the old depot check');
+    assert.equal((await post(driver.actor,driver.task,'confirm',confirm)).status,409,'A repeated report must not silently clear a wrong-depot exception');
     await assert.rejects(check(manager.actor,'confirmed'),/HANDOVER_REPORT_CHANGED/);
     await check(manager.actor,'confirmed',newer);assert.equal((await post(driver.actor,driver.task,'confirm',confirm)).status,200);
     await pg.query("update dispatch_tasks set status='giao_tram_sac',assigned_profile_id=null where id=$1",[driver.task]);
@@ -200,6 +201,21 @@ async function vehicleSignals(){
     assert.equal((await save('charging',[{...reading,soc:10,observed_at:'2098-12-31T15:19:00Z'}])).rows[0].count,0);
     assert.equal((await save('charging',[{...reading,state:'finished',soc:80,finished_at:'2098-12-31T15:22:00Z',observed_at:'2098-12-31T15:23:00Z'}])).rows[0].count,1);
     assert.equal((await save('charging',[{...reading,soc:75,observed_at:'2098-12-31T15:24:00Z'}])).rows[0].count,0,'A completed session cannot revert to charging');
+    const now=Date.now(), serviceDate=new Date(now+19*3600000).toISOString().slice(0,10), todayPlan=randomUUID();
+    await pg.query('insert into daily_plans(id,service_date,shift_started_at,shift_ends_at) values($1,$2,now(),now()+interval \'12 hours\')',[todayPlan,serviceDate]);
+    await pg.query('update dispatch_tasks set daily_plan_id=$1 where id=$2',[todayPlan,driver.task]);
+    const payload=JSON.stringify([{vehicle_id:vehicle,reported_at:new Date(now-1000).toISOString()}]);
+    const sheetSave=()=>pg.query('select public.import_sheet_shift_reports($1,$2) as saved',[todayPlan,payload]);
+    assert.equal((await sheetSave()).rows[0].saved,1);
+    assert.equal((await sheetSave()).rows[0].saved,0);
+    assert.equal((await pg.query('select imported_by from vehicle_shift_reports where daily_plan_id=$1',[todayPlan])).rows[0].imported_by,null);
+    assert.equal((await pg.query('select count(*)::int as count from vehicle_shift_feed_updates where daily_plan_id=$1',[todayPlan])).rows[0].count,1);
+    await pg.query('select public.save_shift_sheet_progress($1,$2,$3,$4,$5)',['test-sheet',todayPlan,serviceDate,100,true]);
+    assert.equal((await pg.query('select require_depot_handover from daily_plans where id=$1',[todayPlan])).rows[0].require_depot_handover,true);
+    await pg.query('update daily_plans set require_depot_handover=false where id=$1',[todayPlan]);
+    await pg.query('select public.save_shift_sheet_progress($1,$2,$3,$4,$5)',['test-sheet',todayPlan,serviceDate,98,true]);
+    assert.equal((await pg.query('select require_depot_handover from daily_plans where id=$1',[todayPlan])).rows[0].require_depot_handover,false);
+    assert.equal((await pg.query('select next_row from vehicle_shift_sheet_progress where source_key=$1',['test-sheet'])).rows[0].next_row,100);
   } finally {await pg.query('update daily_plans set require_depot_handover=false where id=$1',[plan]);}
   console.log('PASS vehicle signals: operating night, duplicate import, depot scope, wrong depot, revocation, claim and confirm guard, return flow, stale charging report');
 }
@@ -237,7 +253,7 @@ async function vehicleSignalImports(){
     const response=await POST(new Request('http://localhost/api/v1/vehicle-signals',{method:'POST',body}));
     assert.equal(response.status,200);return response.json();
   }
-  const shiftRows=[['Thời gian thao tác','Tên lái xe','Biển số xe','Hình ảnh của xe'],[started,'Tên mẫu','50E-850.77','https://example.test/photo'],[started,'Tên mẫu','50E00000','https://example.test/photo']];
+  const shiftRows=[['Dấu thời gian','BIỂN','LX','Hình ảnh của xe'],[started,'50E-850.77','Tên mẫu','https://example.test/photo'],[started,'50E00000','Tên mẫu','https://example.test/photo']];
   const preview=await sendFile('handover',shiftRows,false);
   assert.equal(preview.matched,1);assert.equal(preview.counts.unmatched,1);assert.equal(saved.length,0);
   await sendFile('handover',shiftRows,true);
@@ -246,6 +262,41 @@ async function vehicleSignalImports(){
   const charging=await sendFile('charging',chargingRows,true);
   assert.equal(charging.saved,1);assert.equal(saved[1].args.p_rows[0].soc,68);assert.equal(saved[1].args.p_rows[0].state,'charging');
   console.log('PASS XLSX imports: preview before save, matched plate, ignored personal fields, station mapping, active SOC');
+
+  const sheetsCalls=[], config={SHIFT_SHEET_ID:'test-sheet',SHIFT_SHEET_TAB:'T65',SHIFT_SHEET_TIME_COLUMN:'A',SHIFT_SHEET_PLATE_COLUMN:'B',SHIFT_SHEET_CLIENT_ID:'mock-id',SHIFT_SHEET_CLIENT_SECRET:'mock-secret',SHIFT_SHEET_REFRESH_TOKEN:'mock-refresh'};
+  const previous=Object.fromEntries(Object.keys(config).map(key=>[key,process.env[key]]));
+  const expected=new Date(Date.now()-1000);expected.setMilliseconds(0);
+  const serial=(expected.valueOf()+7*3600000-Date.UTC(1899,11,30))/86400000;
+  const originalFetch=global.fetch;
+  const googleDb={...mockDb,from(table){const query={select:()=>query,eq:()=>query,neq:()=>query,order:()=>query,range:()=>Promise.resolve({data:data[table]??[]}),maybeSingle:()=>Promise.resolve({data:table==='vehicle_shift_sheet_progress'?{next_row:3800}:data[table][0]})};return query;},
+    rpc:async(name,args)=>{sheetsCalls.push({name,args});return{data:name==='import_sheet_shift_reports'?args.p_rows.length:null};}};
+  try {
+    Object.assign(process.env,config);
+    let validHeaders=true;
+    global.fetch=async (input,opts)=>{
+      if(String(input)==='https://oauth2.googleapis.com/token'){
+        assert.equal(opts.body.get('grant_type'),'refresh_token');
+        return Response.json({access_token:'mock-access'});
+      }
+      assert.equal(opts.headers.Authorization,'Bearer mock-access');
+      assert.deepEqual(input.searchParams.getAll('ranges'),["'T65'!A300:A","'T65'!B300:B","'T65'!A1","'T65'!B1"]);
+      return Response.json({valueRanges:[{values:[[serial]]},{values:[['50E-850.77']]},{values:[[validHeaders?'Dấu thời gian':'LX']]},{values:[['BIỂN']]}]});
+    };
+    const {syncShiftSheet}=loadImport('src/infrastructure/vehicle-signals/googleSheets.ts',{
+      'server-only':{},'@/infrastructure/supabase/server':{createServiceRoleClient:()=>googleDb},
+      '@/domain/vehicle-signals/observations':load('src/domain/vehicle-signals/observations.ts'),
+      './data':{readSignalPages:async get=>(await get(0,999)).data},
+    });
+    const synced=await syncShiftSheet();assert.equal(synced.saved,1);
+    assert.deepEqual(sheetsCalls[0].args.p_rows,[{vehicle_id:driver,reported_at:expected.toISOString()}]);
+    assert.equal(sheetsCalls[1].name,'save_shift_sheet_progress');
+    validHeaders=false;
+    await assert.rejects(syncShiftSheet(),/Tiêu đề cột/);assert.equal(sheetsCalls.length,2);
+  } finally {
+    global.fetch=originalFetch;
+    for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
+  }
+  console.log('PASS Google Sheets sync: read-only two-column request, OAuth refresh, Sheets time conversion, matching and validation before writes');
 }
 async function main(){
   await bootstrap();station=randomUUID();plan=randomUUID();

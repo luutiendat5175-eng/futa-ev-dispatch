@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
 import { z } from 'zod';
-import { inOperatingNight, plateKey, sourceSoc, sourceTime, stationKey, textKey } from '@/domain/vehicle-signals/observations';
+import { inOperatingNight, plateKey, reportTimeHeadings, sourceSoc, sourceTime, stationKey, textKey, vehiclePlateHeadings } from '@/domain/vehicle-signals/observations';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 import { readSignalPages, signalSchemaMissing } from '@/infrastructure/vehicle-signals/data';
@@ -27,12 +27,12 @@ type Incoming = { plate: unknown; startedAt: unknown; station?: unknown; session
 type TaskMatch = { vehicle_id: string; to_station_id: string; vehicles: { license_plate: string }; charging_stations: { name: string; code: string } };
 
 function excelRows(matrix: unknown[][], kind: string): Incoming[] {
-  const headers = matrix.findIndex((row, i) => i < 30 && row.map(textKey).some(cell => ['bien so xe','bien so','bsx','bks'].includes(cell)));
+  const headers = matrix.findIndex((row, i) => i < 30 && row.some(cell => vehiclePlateHeadings.includes(textKey(cell))));
   if (headers < 0) throw new Error('Không tìm thấy cột biển số xe trong file.');
   const headings = matrix[headers].map(textKey);
   const find = (...labels: string[]) => headings.findIndex(cell => labels.includes(cell));
-  const plate = find('bien so xe','bien so','bsx','bks');
-  const start = kind === 'handover' ? find('thoi gian thao tac','dau thoi gian','timestamp','thoi gian gui','thoi gian') : find('thoi gian bat dau','bat dau');
+  const plate = find(...vehiclePlateHeadings);
+  const start = kind === 'handover' ? find(...reportTimeHeadings) : find('thoi gian bat dau','bat dau');
   const station = find('tram sac','ten tram sac'), session = find('ma phien sac','ma phien'), status = find('trang thai','trang thai phien sac');
   const soc = find('soc ket thuc','soc hien tai','pin hien tai','phan tram pin');
   const end = find('thoi gian ket thuc','ket thuc');

@@ -34,7 +34,7 @@ export async function loadVehicleSignals(planId: string) {
   return (vehicleId: string | null, depotId: string | null, stationId: string | null, arrivedStationAt?: string | null): VehicleSignals | null => {
     if (!vehicleId) return null;
     const report = reportByVehicle.get(vehicleId), check = checkByVehicle.get(vehicleId), charging = chargeByVehicle.get(vehicleId);
-    const relevantCheck = check?.depot_id === depotId && check?.reported_at === report?.reported_at ? check : null;
+    const relevantCheck = check?.depot_id === depotId ? check : null;
     // A reading from before this outbound trip reached the station must not follow the next trip.
     const currentCharge = charging && charging.station_id === stationId && arrivedStationAt
       && Date.parse(charging.observed_at) >= Date.parse(arrivedStationAt)
@@ -42,6 +42,7 @@ export async function loadVehicleSignals(planId: string) {
       && (!report || Date.parse(charging.started_at) >= Date.parse(report.reported_at));
     return {
       reportAt: report?.reported_at ?? null, depotDecision: relevantCheck?.decision ?? null, checkedAt: relevantCheck?.checked_at ?? null,
+      readyAtDepot: Boolean(depotId && report && relevantCheck?.decision !== 'wrong_depot' && relevantCheck?.decision !== 'revoked'),
       charging: currentCharge ? { state: charging.state, soc: charging.soc, observedAt: charging.observed_at, source: charging.source } : null,
     };
   };

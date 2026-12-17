@@ -43,7 +43,7 @@ export function VehicleSignalControls({ plan, reload, canChangeGate }: { plan: S
 
   async function changeGate() {
     const enabled = !plan.require_depot_handover;
-    if (!window.confirm(enabled ? `Bật kiểm tra về bãi cho ngày ${plan.service_date}? Xe chưa được xác nhận sẽ chưa thể nhận để đi sạc.` : `Tắt kiểm tra về bãi cho ngày ${plan.service_date}?`)) return;
+    if (!window.confirm(enabled ? `Yêu cầu báo hết ca trước khi nhận xe ngày ${plan.service_date}?` : `Tắt yêu cầu báo hết ca cho ngày ${plan.service_date}?`)) return;
     setBusy(true);
     try { await updateVehicleSignal({ action: 'gate', planId: plan.id, enabled }); reload(); }
     catch (error) { setNotice(error instanceof Error ? error.message : 'Chưa đổi được quy tắc nhận xe.'); }
@@ -65,6 +65,6 @@ export function VehicleSignalControls({ plan, reload, canChangeGate }: { plan: S
       {preview.issues.length > 0 && <ul>{preview.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>}
     </div>}
     {notice && <p role="status">{notice}</p>}
-    {canChangeGate && <button type="button" disabled={busy} onClick={() => void changeGate()}>{plan.require_depot_handover ? 'Tắt' : 'Bật'} yêu cầu xác nhận về bãi cho ngày này</button>}
+    {canChangeGate && <button type="button" disabled={busy} onClick={() => void changeGate()}>{plan.require_depot_handover ? 'Tắt' : 'Bật'} yêu cầu báo hết ca cho ngày này</button>}
   </details>;
 }

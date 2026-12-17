@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { authFetch } from '@/infrastructure/auth/authFetch';
+import { createClient } from '@/infrastructure/supabase/client';
 import { DepotMultiFilter } from './DepotMultiFilter';
 import { rosterDepotOptions } from './rosterDepotOptions';
 import { VehicleSignalControls, updateVehicleSignal, type SignalPlan } from './VehicleSignalControls';
@@ -31,7 +32,8 @@ const formatTime = (value: string) => new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit',
 }).format(new Date(value));
 const locationClass = (location: string) => location === 'Đã sạc' ? 'roster-charged' : location === 'Chưa nhận' ? 'roster-waiting' : location === 'Đang về sạc' ? 'roster-outbound' : location === 'Đang trả xe' ? 'roster-returning' : '';
-const readyAtDepot = (row: Row) => row.location === 'Chưa nhận' && row.signals?.depotDecision === 'confirmed';
+const readyAtDepot = (row: Row) => row.location === 'Chưa nhận' && row.signals?.readyAtDepot === true;
+const fadedAtDepot = (row: Row) => row.location === 'Chưa nhận' && Boolean(row.signals) && !readyAtDepot(row);
 
 export function DutyRosterBoard({ query, view = 'roster' }: { query: string; view?: 'roster' | 'balance' }) {
   const [depotFilter, setDepotFilter] = useState<string[]>([]);
@@ -86,9 +88,22 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
     return () => { active = false; window.clearInterval(timer); window.clearInterval(ageTimer); document.removeEventListener('visibilitychange', onVisible); };
   }, [revision]);
 
+  const activePlanId = plan?.id;
+  useEffect(() => {
+    if (!activePlanId) return;
+    const client = createClient();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const channel = client.channel(`roster-shift-feed:${activePlanId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'vehicle_shift_feed_updates', filter: `daily_plan_id=eq.${activePlanId}` }, () => {
+        if (document.hidden || timer) return;
+        timer = setTimeout(() => { timer = undefined; setRevision(value => value + 1); }, 750 + Math.random() * 1700);
+      }).subscribe();
+    return () => { clearTimeout(timer); void client.removeChannel(channel); };
+  }, [activePlanId]);
+
   async function checkDepot(row: Row, decision: 'confirmed' | 'wrong_depot' | 'revoked') {
     if (!row.taskId || !row.signals?.reportAt || checking) return;
-    if (decision === 'confirmed' && !window.confirm(`Xác nhận xe ${row.licensePlate} đã đỗ tại ${row.depotName}?`)) return;
+    if (decision === 'confirmed' && !window.confirm(`Gỡ đánh dấu sai bãi cho xe ${row.licensePlate}?`)) return;
     setChecking(row.taskId); setSignalError('');
     try { await updateVehicleSignal({ action: 'check', taskId: row.taskId, reportedAt: row.signals.reportAt, decision }); reload(); }
     catch (error) { setSignalError(error instanceof Error ? error.message : 'Chưa ghi nhận được xác nhận bãi.'); }
@@ -102,15 +117,14 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
       return <><b>{chargingLabel(state, observedAt, now)} · {soc === null ? 'Chưa có % pin' : `${soc}%`}</b><small className={styles.signalNote}>{source === 'excel' ? 'Ghi nhận từ Excel' : 'Đồng bộ'} {formatTime(observedAt)}</small></>;
     }
     if (row.location !== 'Chưa nhận' || !signals) return row.location;
-    if (!signals.reportAt) return plan?.require_depot_handover ? 'Chờ báo hết ca' : row.location;
+    if (!signals.reportAt) return 'Chờ báo hết ca';
     const decision = signals.depotDecision;
     return <>
-      <b>{decision === 'confirmed' ? 'Sẵn sàng nhận' : decision === 'wrong_depot' ? 'Sai bãi · chờ điều phối' : 'Đã báo hết ca · chờ xác nhận bãi'}</b>
+      <b>{signals.readyAtDepot ? 'Đã báo hết ca · Sẵn sàng nhận' : decision === 'wrong_depot' ? 'Sai bãi · chờ điều phối' : decision === 'revoked' ? 'Đang giữ xe' : 'Đã báo hết ca · Thiếu bãi theo PA'}</b>
       <small className={styles.signalNote}>{row.depotName} · Báo lúc {formatTime(signals.reportAt)}</small>
       {(role === 'admin' || role === 'dieu_phoi') && row.taskId && row.depotId && <div className={styles.signalActions}>
-        {decision !== 'confirmed' && <button disabled={checking !== null} onClick={() => void checkDepot(row, 'confirmed')}>Xác nhận đã về bãi</button>}
+        {(decision === 'wrong_depot' || decision === 'revoked') && <button disabled={checking !== null} onClick={() => void checkDepot(row, 'confirmed')}>Gỡ đánh dấu</button>}
         {decision !== 'wrong_depot' && <button disabled={checking !== null} onClick={() => void checkDepot(row, 'wrong_depot')}>Báo sai bãi</button>}
-        {decision === 'confirmed' && <button disabled={checking !== null} onClick={() => void checkDepot(row, 'revoked')}>Thu hồi xác nhận</button>}
       </div>}
     </>;
   }
@@ -189,7 +203,7 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
     </section>}
     {error && <p className="dashboard-error">{error}</p>}
     {view === 'roster' && (loading ? <p>Đang tải Bảng tài…</p> : <div className="roster-scroll">
-      {filtered.map((route) => <section className="route-table" key={route.routeCode}><h3>Tuyến {route.routeCode}</h3>{route.ends.map((end, endIndex) => <div key={`${end.name}-${endIndex}`}><h4>{end.name}</h4><table><thead><tr><th>STT</th><th>Giờ XB</th><th>BSX</th><th>Ưu tiên</th><th>Trạm sạc</th><th>Vị trí hiện tại</th></tr></thead><tbody>{end.rows.map((row, index) => <tr key={row.scheduleId} className={locationClass(row.location)}><td>{row.sequence ?? index + 1}</td><td>{formatTime(row.departureAt)}</td><td>{row.licensePlate}</td><td>Ưu tiên {row.priority}</td><td>{row.chargingStation}</td><td className={styles.signalCell}>{vehicleLocation(row)}</td></tr>)}</tbody></table></div>)}</section>)}
+      {filtered.map((route) => <section className="route-table" key={route.routeCode}><h3>Tuyến {route.routeCode}</h3>{route.ends.map((end, endIndex) => <div key={`${end.name}-${endIndex}`}><h4>{end.name}</h4><table><thead><tr><th>STT</th><th>Giờ XB</th><th>BSX</th><th>Ưu tiên</th><th>Trạm sạc</th><th>Vị trí hiện tại</th></tr></thead><tbody>{end.rows.map((row, index) => <tr key={row.scheduleId} className={`${locationClass(row.location)} ${fadedAtDepot(row) ? styles.awaitingShiftReport : ''}`}><td>{row.sequence ?? index + 1}</td><td>{formatTime(row.departureAt)}</td><td>{row.licensePlate}</td><td>Ưu tiên {row.priority}</td><td>{row.chargingStation}</td><td className={styles.signalCell}>{vehicleLocation(row)}</td></tr>)}</tbody></table></div>)}</section>)}
       {!filtered.length && <p>Không có xe phù hợp với bộ lọc.</p>}
     </div>)}
   </section>;
