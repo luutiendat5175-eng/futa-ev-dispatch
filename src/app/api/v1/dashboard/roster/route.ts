@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
+import { loadVehicleSignals, readSignalPages, signalSchemaMissing } from '@/infrastructure/vehicle-signals/data';
 
 type ScheduleRow = {
-  id: string; earliest_departure_at: string; lct_at: string; roster_sequence: number | null; plan_route_end_id: string;
+  id: string; vehicle_id: string; earliest_departure_at: string; lct_at: string; roster_sequence: number | null; plan_route_end_id: string;
   plan_route_ends: { route_code: string; route_name: string; route_end_name: string; charging_station_id: string; overnight_depot_id: string | null; depots: { name: string } | null; charging_stations: { name: string } | null } | null;
   vehicles: { license_plate: string } | null;
 };
-type TaskRow = { daily_vehicle_schedule_id: string | null; status: string };
+type TaskRow = { id: string; daily_vehicle_schedule_id: string | null; status: string; updated_at: string };
 
 export async function GET() {
   let actor;
@@ -15,24 +16,33 @@ export async function GET() {
     if (caught instanceof UnauthenticatedError) return NextResponse.json({ error: { code: 'UNAUTHENTICATED', message: 'Bạn cần đăng nhập.' } }, { status: 401 });
     throw caught;
   }
+  try {
   const db = createServiceRoleClient();
-  const { data: plan } = await db.from('daily_plans').select('id').order('service_date', { ascending: false }).limit(1).maybeSingle();
+  const { data: plan, error: planError } = await db.from('daily_plans').select('id,service_date,require_depot_handover').order('service_date', { ascending: false }).limit(1).maybeSingle();
+  if (signalSchemaMissing(planError)) return NextResponse.json({ error: { message: 'Cần chạy migration 202612170001 để hiển thị trạng thái xe.' } }, { status: 503 });
+  if (planError) throw planError;
   if (!plan) return NextResponse.json({ routes: [] });
-  const [{ data: schedules, error }, { data: tasks }] = await Promise.all([
-    db.from('daily_vehicle_schedules').select('id,earliest_departure_at,lct_at,roster_sequence,plan_route_end_id,plan_route_ends(route_code,route_name,route_end_name,charging_station_id,overnight_depot_id,depots(name),charging_stations(name)),vehicles(license_plate)').eq('daily_plan_id', plan.id),
-    db.from('dispatch_tasks').select('daily_vehicle_schedule_id,status').eq('daily_plan_id', plan.id),
+  const [schedules, tasks, signalFor] = await Promise.all([
+    readSignalPages<ScheduleRow>((a,b) => db.from('daily_vehicle_schedules').select('id,vehicle_id,earliest_departure_at,lct_at,roster_sequence,plan_route_end_id,plan_route_ends(route_code,route_name,route_end_name,charging_station_id,overnight_depot_id,depots(name),charging_stations(name)),vehicles(license_plate)').eq('daily_plan_id', plan.id).order('id').range(a,b)),
+    readSignalPages<TaskRow>((a,b) => db.from('dispatch_tasks').select('id,daily_vehicle_schedule_id,status,updated_at').eq('daily_plan_id', plan.id).eq('task_type','di_chuyen').neq('status','qua_han').order('id').range(a,b)),
+    loadVehicleSignals(plan.id),
   ]);
-  if (error) return NextResponse.json({ error: { code: 'QUERY_FAILED', message: error.message } }, { status: 500 });
 
   let permittedStationIds: Set<string> | null = null;
   if (actor.role === 'lai_xe' || actor.role === 'dieu_phoi') {
-    const { data } = await db.from('employee_station_base_assignments').select('charging_station_id').eq('is_active', true).eq('profile_id', actor.userId);
+    const { data, error } = await db.from('employee_station_base_assignments').select('charging_station_id').eq('is_active', true).eq('profile_id', actor.userId);
+    if (error) throw error;
     permittedStationIds = new Set((data ?? []).map((item: { charging_station_id: string }) => item.charging_station_id));
   }
-  const taskBySchedule = new Map<string | null, TaskRow>((tasks ?? []).map((task: TaskRow): [string | null, TaskRow] => [task.daily_vehicle_schedule_id, task]));
+  const taskBySchedule = new Map<string, TaskRow>();
+  for (const task of tasks) {
+    if (!task.daily_vehicle_schedule_id) continue;
+    const previous = taskBySchedule.get(task.daily_vehicle_schedule_id);
+    if (!previous || Date.parse(task.updated_at) > Date.parse(previous.updated_at)) taskBySchedule.set(task.daily_vehicle_schedule_id, task);
+  }
   // Old duplicate-import cleanup preserves evidence by expiring duplicate tasks.
   // Do not let such expired/orphan schedules appear as current vehicles.
-  const allSchedules = ((schedules ?? []) as ScheduleRow[]).filter((row) => {
+  const allSchedules = schedules.filter((row) => {
     const status = taskBySchedule.get(row.id)?.status;
     return Boolean(status) && status !== 'qua_han';
   });
@@ -52,17 +62,23 @@ export async function GET() {
     groups.set(endInfo.route_code, route);
     const end = route.ends.get(row.plan_route_end_id) ?? { name: endInfo.route_end_name, rows: [] };
     route.ends.set(row.plan_route_end_id, end);
-    const status = taskBySchedule.get(row.id)?.status;
+    const task = taskBySchedule.get(row.id);
+    const status = task?.status;
     const location = status === 'giao_dau_ben' || status === 'hoan_thanh' ? 'Đã sạc'
       : status === 'nhan_xe_dau_ben' ? 'Đang về sạc'
         : status === 'nhan_tram_sac' ? 'Đang trả xe'
           : status === 'giao_tram_sac' || status === 'doi_sac' ? 'Trạm sạc'
             : 'Chưa nhận';
-    end.rows.push({ depotId: endInfo.overnight_depot_id, depotName: endInfo.depots?.name ?? "Bãi chưa xác định", scheduleId: row.id, sequence: row.roster_sequence, departureAt: row.earliest_departure_at, licensePlate: row.vehicles?.license_plate ?? '—', priority: priority.get(row.id), chargingStation: endInfo.charging_stations?.name ?? '—', location });
+    end.rows.push({ depotId: endInfo.overnight_depot_id, depotName: endInfo.depots?.name ?? "Bãi chưa xác định", scheduleId: row.id, sequence: row.roster_sequence, departureAt: row.earliest_departure_at, licensePlate: row.vehicles?.license_plate ?? '—', priority: priority.get(row.id), chargingStation: endInfo.charging_stations?.name ?? '—', location,
+      taskId: task?.id, signals: signalFor(row.vehicle_id, endInfo.overnight_depot_id, endInfo.charging_station_id, location === 'Trạm sạc' ? task?.updated_at : null) });
   }
   const routeNumber = (code: string) => Number(code.replace(/\D/g, '')) || Number.MAX_SAFE_INTEGER;
-  return NextResponse.json({ routes: [...groups.values()].sort((a, b) => routeNumber(a.routeCode) - routeNumber(b.routeCode) || a.routeCode.localeCompare(b.routeCode)).map((route) => ({ ...route, ends: [...route.ends.values()].map((end) => {
+  return NextResponse.json({ plan, routes: [...groups.values()].sort((a, b) => routeNumber(a.routeCode) - routeNumber(b.routeCode) || a.routeCode.localeCompare(b.routeCode)).map((route) => ({ ...route, ends: [...route.ends.values()].map((end) => {
     const rows = (end.rows as { sequence: number | null; departureAt: string }[]).sort((a, b) => (a.sequence ?? Number.MAX_SAFE_INTEGER) - (b.sequence ?? Number.MAX_SAFE_INTEGER) || a.departureAt.localeCompare(b.departureAt));
     return { ...end, rows: rows.map((row, index) => ({ ...row, sequence: index + 1 })) };
   }) })) });
+  } catch (error) {
+    console.error('Roster data query failed', { code: (error as { code?: string })?.code });
+    return NextResponse.json({ error: { message: 'Không tải được Bảng tài. Hãy thử lại.' } }, { status: 500 });
+  }
 }

@@ -21,13 +21,14 @@ async function bootstrap() {
     create function auth.uid() returns uuid language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claim.sub',true),''),nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid $$;`);
   let core = fs.readFileSync('supabase/migrations/202608120001_dispatch_core.sql', 'utf8').split('alter table public.profiles enable row level security;')[0];
   core = core.replace('create extension if not exists pgcrypto;', ''); await pg.exec(core);
+  await pg.exec("alter type public.dispatch_task_status add value if not exists 'qua_han'");
   const attendance = fs.readFileSync('supabase/migrations/202608120009_attendance_sessions.sql','utf8').split('alter table public.work_sessions enable row level security;')[0];
   await pg.exec(attendance);
   await pg.exec(`create table public.employee_station_base_assignments(id uuid primary key default gen_random_uuid(),profile_id uuid,charging_station_id uuid,is_active boolean default true);
     create function public.record_priority_violation_for_claim(uuid,uuid) returns void language sql as $$ select $$;`);
   await pg.exec(fn('supabase/migrations/202608160019_operating_date_and_claim_repair.sql','can_access_station'));
   for (const name of ['claim_dispatch_task','transition_dispatch_task']) await pg.exec(fn('supabase/migrations/202608190023_fast_turnaround_and_attendance.sql',name));
-  for (const file of ['202612080001_google_drive_photo_index.sql','202612160001_atomic_drive_task_proof.sql','202612160002_early_photo_upload.sql','202612160003_single_photo_operation.sql']) await pg.exec(fs.readFileSync(`supabase/migrations/${file}`,'utf8'));
+  for (const file of ['202612080001_google_drive_photo_index.sql','202612160001_atomic_drive_task_proof.sql','202612160002_early_photo_upload.sql','202612160003_single_photo_operation.sql','202612170001_vehicle_readiness_and_charging.sql']) await pg.exec(fs.readFileSync(`supabase/migrations/${file}`,'utf8'));
 }
 const rpcParams = {
   get_open_photo_operation: ['p_actor_id'], open_photo_operation: ['p_actor_id','p_task_id','p_expected_status'], cancel_photo_operation: ['p_actor_id','p_operation_id'],
@@ -150,6 +151,102 @@ async function faults(){
   const wrapperPrivilege=await pg.query("select has_function_privilege('authenticated','public.commit_operation_task_proof(uuid,uuid,uuid,uuid,dispatch_task_status,dispatch_task_status,uuid[])','execute') allowed");assert.equal(wrapperPrivilege.rows[0].allowed,false);
   console.log('PASS faults: interrupted upload, lost confirm response, same-car race, one pending car before upload, reload, cancel/confirm race, active-trip block, foreign proof, stale revision, atomic rollback');
 }
+
+async function vehicleSignals(){
+  const { plateKey, sourceTime, sourceSoc, inOperatingNight, chargingLabel }=load('src/domain/vehicle-signals/observations.ts');
+  assert.equal(plateKey('50E-850.77'),'50E85077');
+  assert.equal(sourceTime('17/12/2026 - 23:55:00'),'2026-12-17T16:55:00.000Z');
+  assert.equal(sourceTime('31/02/2026 23:55'),null);
+  assert.equal(sourceSoc('0%'),0);assert.equal(sourceSoc(''),null);assert.equal(sourceSoc('101%'),undefined);
+  assert.ok(inOperatingNight('2026-12-17T16:55:00Z','2026-12-18'));
+  assert.equal(chargingLabel('charging','2026-12-17T16:55:00Z',Date.parse('2026-12-17T16:58:00Z')),'Đang sạc');
+  assert.equal(chargingLabel('charging','2026-12-17T16:55:00Z',Date.parse('2026-12-17T17:02:00Z')),'Dữ liệu sạc cũ');
+  const [driver, manager, foreignManager]=await seed(3);
+  await pg.query("update profiles set role='admin' where id=$1",[manager.actor]);
+  await pg.query("update profiles set role='dieu_phoi' where id=$1",[foreignManager.actor]);
+  await pg.query('delete from employee_station_base_assignments where profile_id=$1',[foreignManager.actor]);
+  const depot=randomUUID();
+  await pg.query("insert into depots(id,code,name,x,y) values($1,'DEPOT-TEST','Bãi thử nghiệm',1,1)",[depot]);
+  await pg.query('update dispatch_tasks set from_depot_id=$1 where id=$2',[depot,driver.task]);
+  const {rows:[{vehicle_id:vehicle}]}=await pg.query('select vehicle_id from dispatch_tasks where id=$1',[driver.task]);
+  await pg.query('update daily_plans set require_depot_handover=true where id=$1',[plan]);
+  try {
+    assert.equal((await begin(driver)).body.error.code,'VEHICLE_HANDOVER_REQUIRED');
+    await assert.rejects(pg.query("update dispatch_tasks set status='nhan_xe_dau_ben' where id=$1",[driver.task]),/VEHICLE_HANDOVER_REQUIRED/);
+    const reportAt='2098-12-31T15:00:00Z';
+    const save=(kind,rows)=>pg.query('select public.import_vehicle_signals($1,$2,$3::jsonb,$4) as count',[plan,kind,JSON.stringify(rows),manager.actor]);
+    const check=(actor,decision,reportedAt=reportAt)=>pg.query('select public.check_vehicle_handover($1,$2,$3,$4)',[actor,driver.task,decision,reportedAt]);
+    assert.equal((await save('handover',[{vehicle_id:vehicle,reported_at:'2098-12-30T15:00:00Z'}])).rows[0].count,0);
+    assert.equal((await save('handover',[{vehicle_id:vehicle,reported_at:reportAt}])).rows[0].count,1);
+    const deniedImport=await pg.query('select public.import_vehicle_signals($1,$2,$3::jsonb,$4) as count',[plan,'handover',JSON.stringify([{vehicle_id:vehicle,reported_at:'2098-12-31T15:01:00Z'}]),foreignManager.actor]);
+    assert.equal(deniedImport.rows[0].count,0,'A coordinator cannot import data for a different station');
+    assert.equal((await save('handover',[{vehicle_id:vehicle,reported_at:reportAt}])).rows[0].count,0);
+    assert.equal((await begin(driver)).status,409,'A form alone does not verify the depot');
+    await assert.rejects(check(foreignManager.actor,'confirmed'),/HANDOVER_FORBIDDEN/);
+    await check(manager.actor,'wrong_depot'); assert.equal((await begin(driver)).status,409);
+    await check(manager.actor,'confirmed'); const opened=await begin(driver);assert.equal(opened.status,200);
+    await check(manager.actor,'revoked');assert.equal((await upload(driver,0,opened.body.operation.id)).status,409);
+    await check(manager.actor,'confirmed');const proof=await upload(driver,0,opened.body.operation.id);assert.equal(proof.status,200);
+    const newer='2098-12-31T15:01:00Z';await save('handover',[{vehicle_id:vehicle,reported_at:newer}]);
+    const confirm={...confirmBody([proof.body.uploadId]),operationId:opened.body.operation.id};
+    assert.equal((await post(driver.actor,driver.task,'confirm',confirm)).status,409,'A newer form invalidates the old depot check');
+    await assert.rejects(check(manager.actor,'confirmed'),/HANDOVER_REPORT_CHANGED/);
+    await check(manager.actor,'confirmed',newer);assert.equal((await post(driver.actor,driver.task,'confirm',confirm)).status,200);
+    await pg.query("update dispatch_tasks set status='giao_tram_sac',assigned_profile_id=null where id=$1",[driver.task]);
+    const returnOperation=await operation(manager.actor,'GET');assert.equal(returnOperation.status,403);
+    const returnOpened=await operation(driver.actor,'POST',{taskId:driver.task,expectedStatus:'giao_tram_sac'});assert.equal(returnOpened.status,200,'Receive at station continues after outbound');
+    const reading={vehicle_id:vehicle,station_id:station,session_id:'SESSION-A',state:'charging',soc:60,started_at:'2098-12-31T15:10:00Z',observed_at:'2098-12-31T15:20:00Z'};
+    assert.equal((await save('charging',[reading])).rows[0].count,1);
+    assert.equal((await save('charging',[{...reading,soc:10,observed_at:'2098-12-31T15:19:00Z'}])).rows[0].count,0);
+    assert.equal((await save('charging',[{...reading,state:'finished',soc:80,finished_at:'2098-12-31T15:22:00Z',observed_at:'2098-12-31T15:23:00Z'}])).rows[0].count,1);
+    assert.equal((await save('charging',[{...reading,soc:75,observed_at:'2098-12-31T15:24:00Z'}])).rows[0].count,0,'A completed session cannot revert to charging');
+  } finally {await pg.query('update daily_plans set require_depot_handover=false where id=$1',[plan]);}
+  console.log('PASS vehicle signals: operating night, duplicate import, depot scope, wrong depot, revocation, claim and confirm guard, return flow, stale charging report');
+}
+
+async function vehicleSignalImports(){
+  const XLSX=require('xlsx');
+  const driver=randomUUID(), stationId=randomUUID(), manager=randomUUID(), planId=randomUUID();
+  const serviceDate=new Date(Date.now()+7*3600000).toISOString().slice(0,10);
+  const priorNoon=Date.parse(`${serviceDate}T12:00:00+07:00`)-86400000;
+  const captured=new Date(Math.min(Date.now()-1000,priorNoon+22*3600000)).toISOString();
+  const started=new Date(Date.parse(captured)-5*60000).toISOString();
+  const saved=[];
+  const data={daily_plans:[{id:planId}],dispatch_tasks:[{vehicle_id:driver,to_station_id:stationId,vehicles:{license_plate:'50E85077'},charging_stations:{name:'Trạm sạc An Phú Đông',code:'APD'}}]};
+  const mockDb={from(table){const query={select:()=>query,eq:()=>query,neq:()=>query,order:()=>query,range:()=>Promise.resolve({data:data[table]}),maybeSingle:()=>Promise.resolve({data:data[table][0]})};return query;},rpc:async(name,args)=>{saved.push({name,args});return{data:args.p_rows.length};}};
+  function loadImport(file,dependencies){
+    const filename=path.resolve(file), mod=new Module(filename,module);
+    mod.filename=filename;mod.paths=Module._nodeModulePaths(path.dirname(filename));
+    mod.require=name=>Object.hasOwn(dependencies,name)?dependencies[name]:require(name);
+    mod._compile(ts.transpileModule(fs.readFileSync(filename,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,filename);
+    return mod.exports;
+  }
+  const authModule=imports['@/infrastructure/auth/getCurrentUserContext'];
+  const {POST}=loadImport('src/app/api/v1/vehicle-signals/route.ts',{
+    '@/infrastructure/supabase/server':{createServiceRoleClient:()=>mockDb},
+    '@/infrastructure/auth/getCurrentUserContext':{...authModule,getCurrentUserContext:async()=>({userId:manager,role:'admin'})},
+    '@/domain/vehicle-signals/observations':load('src/domain/vehicle-signals/observations.ts'),
+    '@/shared/spreadsheets/readWorkbook':load('src/shared/spreadsheets/readWorkbook.ts'),
+    '@/infrastructure/vehicle-signals/data':{signalSchemaMissing:()=>false,readSignalPages:async get=>(await get(0,999)).data},
+  });
+  async function sendFile(kind, rows, confirm){
+    const workbook=XLSX.utils.book_new();XLSX.utils.book_append_sheet(workbook,XLSX.utils.aoa_to_sheet(rows),'Mẫu');
+    const contents=XLSX.write(workbook,{type:'buffer',bookType:'xlsx'});
+    const body=new FormData();body.set('file',new File([contents],'mau.xlsx'));body.set('kind',kind);
+    body.set('serviceDate',serviceDate);body.set('observedAt',captured);body.set('confirm',String(confirm));
+    const response=await POST(new Request('http://localhost/api/v1/vehicle-signals',{method:'POST',body}));
+    assert.equal(response.status,200);return response.json();
+  }
+  const shiftRows=[['Thời gian thao tác','Tên lái xe','Biển số xe','Hình ảnh của xe'],[started,'Tên mẫu','50E-850.77','https://example.test/photo'],[started,'Tên mẫu','50E00000','https://example.test/photo']];
+  const preview=await sendFile('handover',shiftRows,false);
+  assert.equal(preview.matched,1);assert.equal(preview.counts.unmatched,1);assert.equal(saved.length,0);
+  await sendFile('handover',shiftRows,true);
+  assert.deepEqual(saved[0].args.p_rows,[{vehicle_id:driver,reported_at:started}]);
+  const chargingRows=[['Mã phiên sạc','Thời gian bắt đầu','Thời gian kết thúc','Trạng thái','Biển số xe','SOC kết thúc %','Trạm sạc'],['DEMO-1',started,'','Đang sạc','50E85077',68,'An Phú Đông Station']];
+  const charging=await sendFile('charging',chargingRows,true);
+  assert.equal(charging.saved,1);assert.equal(saved[1].args.p_rows[0].soc,68);assert.equal(saved[1].args.p_rows[0].state,'charging');
+  console.log('PASS XLSX imports: preview before save, matched plate, ignored personal fields, station mapping, active SOC');
+}
 async function main(){
   await bootstrap();station=randomUUID();plan=randomUUID();
   await pg.query("insert into charging_stations(id,code,name,x,y) values($1,'TEST','TEST',1,1)",[station]);
@@ -161,7 +258,7 @@ async function main(){
     catch(error){res.writeHead(500);res.end(JSON.stringify({error:error.message}));}
   }));
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));base=`http://127.0.0.1:${server.address().port}`;
-  try{await faults();if(!process.argv.includes('--faults-only'))for(const n of [20,30,100])for(const count of [1,5])await scenario(n,count);}
+  try{await faults();await vehicleSignals();await vehicleSignalImports();if(!process.argv.includes('--faults-only'))for(const n of [20,30,100])for(const count of [1,5])await scenario(n,count);}
   finally{await new Promise(resolve=>server.close(resolve));await pg.close();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

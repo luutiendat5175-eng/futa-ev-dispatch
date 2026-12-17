@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { authFetch } from '@/infrastructure/auth/authFetch';
 import { DepotMultiFilter } from './DepotMultiFilter';
 import { rosterDepotOptions } from './rosterDepotOptions';
+import { VehicleSignalControls, updateVehicleSignal, type SignalPlan } from './VehicleSignalControls';
+import { chargingLabel, type VehicleSignals } from '@/domain/vehicle-signals/observations';
 import styles from './DutyRosterBoard.module.css';
 
 type Row = {
@@ -16,6 +18,8 @@ type Row = {
   priority: number;
   chargingStation: string;
   location: string;
+  taskId?: string;
+  signals?: VehicleSignals | null;
 };
 type End = { name: string; rows: Row[] };
 type Route = { routeCode: string; routeName: string; ends: End[] };
@@ -27,6 +31,7 @@ const formatTime = (value: string) => new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit',
 }).format(new Date(value));
 const locationClass = (location: string) => location === 'Đã sạc' ? 'roster-charged' : location === 'Chưa nhận' ? 'roster-waiting' : location === 'Đang về sạc' ? 'roster-outbound' : location === 'Đang trả xe' ? 'roster-returning' : '';
+const readyAtDepot = (row: Row) => row.location === 'Chưa nhận' && row.signals?.depotDecision === 'confirmed';
 
 export function DutyRosterBoard({ query, view = 'roster' }: { query: string; view?: 'roster' | 'balance' }) {
   const [depotFilter, setDepotFilter] = useState<string[]>([]);
@@ -38,10 +43,20 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [plan, setPlan] = useState<SignalPlan | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [readyOnly, setReadyOnly] = useState(false);
+  const [checking, setChecking] = useState<string | null>(null);
+  const [signalError, setSignalError] = useState('');
+  const [now, setNow] = useState(() => Date.now());
+  const reload = () => setRevision(value => value + 1);
 
   useEffect(() => {
     let active = true;
+    let inFlight = false;
     const load = async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const [rosterResponse, actorResponse] = await Promise.all([
           authFetch('/api/v1/dashboard/roster'), authFetch('/api/v1/me'),
@@ -50,6 +65,7 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
         if (!active) return;
         if (!rosterResponse.ok) throw new Error(roster.error?.message ?? 'Không tải được Bảng tài.');
         setRoutes(roster.routes ?? []);
+        setPlan(roster.plan ?? null);
         if (actorResponse.ok) {
           const actor = await actorResponse.json();
           if (active) setRole(actor?.role ?? '');
@@ -58,12 +74,46 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
       } catch (caught) {
         if (active) setError(caught instanceof Error ? caught.message : 'Không tải được Bảng tài.');
       } finally {
+        inFlight = false;
         if (active) setLoading(false);
       }
     };
     void load();
-    return () => { active = false; };
-  }, []);
+    const onVisible = () => { if (!document.hidden) { setNow(Date.now()); void load(); } };
+    const timer = window.setInterval(onVisible, 180000 + Math.random() * 10000);
+    const ageTimer = window.setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 30000);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { active = false; window.clearInterval(timer); window.clearInterval(ageTimer); document.removeEventListener('visibilitychange', onVisible); };
+  }, [revision]);
+
+  async function checkDepot(row: Row, decision: 'confirmed' | 'wrong_depot' | 'revoked') {
+    if (!row.taskId || !row.signals?.reportAt || checking) return;
+    if (decision === 'confirmed' && !window.confirm(`Xác nhận xe ${row.licensePlate} đã đỗ tại ${row.depotName}?`)) return;
+    setChecking(row.taskId); setSignalError('');
+    try { await updateVehicleSignal({ action: 'check', taskId: row.taskId, reportedAt: row.signals.reportAt, decision }); reload(); }
+    catch (error) { setSignalError(error instanceof Error ? error.message : 'Chưa ghi nhận được xác nhận bãi.'); }
+    finally { setChecking(null); }
+  }
+
+  function vehicleLocation(row: Row) {
+    const signals = row.signals;
+    if (row.location === 'Trạm sạc' && signals?.charging) {
+      const { soc, state, observedAt, source } = signals.charging;
+      return <><b>{chargingLabel(state, observedAt, now)} · {soc === null ? 'Chưa có % pin' : `${soc}%`}</b><small className={styles.signalNote}>{source === 'excel' ? 'Ghi nhận từ Excel' : 'Đồng bộ'} {formatTime(observedAt)}</small></>;
+    }
+    if (row.location !== 'Chưa nhận' || !signals) return row.location;
+    if (!signals.reportAt) return plan?.require_depot_handover ? 'Chờ báo hết ca' : row.location;
+    const decision = signals.depotDecision;
+    return <>
+      <b>{decision === 'confirmed' ? 'Sẵn sàng nhận' : decision === 'wrong_depot' ? 'Sai bãi · chờ điều phối' : 'Đã báo hết ca · chờ xác nhận bãi'}</b>
+      <small className={styles.signalNote}>{row.depotName} · Báo lúc {formatTime(signals.reportAt)}</small>
+      {(role === 'admin' || role === 'dieu_phoi') && row.taskId && row.depotId && <div className={styles.signalActions}>
+        {decision !== 'confirmed' && <button disabled={checking !== null} onClick={() => void checkDepot(row, 'confirmed')}>Xác nhận đã về bãi</button>}
+        {decision !== 'wrong_depot' && <button disabled={checking !== null} onClick={() => void checkDepot(row, 'wrong_depot')}>Báo sai bãi</button>}
+        {decision === 'confirmed' && <button disabled={checking !== null} onClick={() => void checkDepot(row, 'revoked')}>Thu hồi xác nhận</button>}
+      </div>}
+    </>;
+  }
 
   const stations = useMemo(() => [...new Set(routes.flatMap((route) => route.ends.flatMap((end) => end.rows.map((row) => row.chargingStation))).filter(Boolean))].sort(), [routes]);
   const depots = useMemo(() => rosterDepotOptions(routes.flatMap((route) => route.ends.flatMap((end) => end.rows)), stationFilter), [routes, stationFilter]);
@@ -71,7 +121,7 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
     (!depotFilter.length || (row.depotId !== null && depotFilter.includes(row.depotId))) &&
     (!stationFilter || row.chargingStation === stationFilter) &&
     (!query || `${row.licensePlate} ${routeCode} ${row.chargingStation} ${row.depotName}`.toLowerCase().includes(query.toLowerCase()));
-  const matches = (row: Row, routeCode: string) => matchesBase(row, routeCode) && (!locationFilter || row.location === locationFilter);
+  const matches = (row: Row, routeCode: string) => matchesBase(row, routeCode) && (!locationFilter || row.location === locationFilter) && (!readyOnly || readyAtDepot(row));
 
   const scopedRows = useMemo<DetailRow[]>(() => routes.flatMap((route) =>
     (!routeFilter || route.routeCode === routeFilter)
@@ -87,7 +137,7 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
       ...route,
       ends: route.ends.map((end) => ({ ...end, rows: end.rows.filter((row) => matches(row, route.routeCode)) })).filter((end) => end.rows.length),
     }))
-    .filter((route) => route.ends.length), [routes, routeFilter, stationFilter, locationFilter, query, depotFilter]);
+    .filter((route) => route.ends.length), [routes, routeFilter, stationFilter, locationFilter, query, depotFilter, readyOnly]);
 
   const statusCounts = useMemo(() => new Map(locations.map((location) => [location, scopedRows.filter((row) => row.location === location).length])), [scopedRows]);
   const balanceGroups = useMemo<BalanceGroup[]>(() => {
@@ -111,6 +161,12 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
       </div>}
     </div>
     <DepotMultiFilter options={depots} selected={depotFilter} onChange={(ids) => { setDepotFilter(ids); setExpandedGroup(null); }} />
+    {view === 'roster' && plan && <div className={styles.statusFilters}>
+      <button type="button" className={readyOnly ? styles.active : ''} aria-pressed={readyOnly} onClick={() => setReadyOnly(value => !value)}>Sẵn sàng nhận ({scopedRows.filter(readyAtDepot).length})</button>
+      <button type="button" onClick={reload}>Làm mới</button>
+    </div>}
+    {view === 'roster' && (role === 'admin' || role === 'dieu_phoi') && plan && <VehicleSignalControls key={plan.id} plan={plan} reload={reload} canChangeGate={role === 'admin'} />}
+    {signalError && <p role="alert" className="dashboard-error">{signalError}</p>}
     {view === 'balance' && <section className={styles.balance} aria-labelledby="roster-balance-title">
       <div className={styles.balanceHeading}>
         <div><h3 id="roster-balance-title">Cân đối xe theo vị trí</h3><p>{stationFilter ? `Trạm ${stationFilter}` : 'Tất cả trạm trong phạm vi được cấp quyền'} · {detailRows.length} xe phù hợp</p></div>
@@ -133,7 +189,7 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
     </section>}
     {error && <p className="dashboard-error">{error}</p>}
     {view === 'roster' && (loading ? <p>Đang tải Bảng tài…</p> : <div className="roster-scroll">
-      {filtered.map((route) => <section className="route-table" key={route.routeCode}><h3>Tuyến {route.routeCode}</h3>{route.ends.map((end, endIndex) => <div key={`${end.name}-${endIndex}`}><h4>{end.name}</h4><table><thead><tr><th>STT</th><th>Giờ XB</th><th>BSX</th><th>Ưu tiên</th><th>Trạm sạc</th><th>Vị trí hiện tại</th></tr></thead><tbody>{end.rows.map((row, index) => <tr key={row.scheduleId} className={locationClass(row.location)}><td>{row.sequence ?? index + 1}</td><td>{formatTime(row.departureAt)}</td><td>{row.licensePlate}</td><td>Ưu tiên {row.priority}</td><td>{row.chargingStation}</td><td>{row.location}</td></tr>)}</tbody></table></div>)}</section>)}
+      {filtered.map((route) => <section className="route-table" key={route.routeCode}><h3>Tuyến {route.routeCode}</h3>{route.ends.map((end, endIndex) => <div key={`${end.name}-${endIndex}`}><h4>{end.name}</h4><table><thead><tr><th>STT</th><th>Giờ XB</th><th>BSX</th><th>Ưu tiên</th><th>Trạm sạc</th><th>Vị trí hiện tại</th></tr></thead><tbody>{end.rows.map((row, index) => <tr key={row.scheduleId} className={locationClass(row.location)}><td>{row.sequence ?? index + 1}</td><td>{formatTime(row.departureAt)}</td><td>{row.licensePlate}</td><td>Ưu tiên {row.priority}</td><td>{row.chargingStation}</td><td className={styles.signalCell}>{vehicleLocation(row)}</td></tr>)}</tbody></table></div>)}</section>)}
       {!filtered.length && <p>Không có xe phù hợp với bộ lọc.</p>}
     </div>)}
   </section>;

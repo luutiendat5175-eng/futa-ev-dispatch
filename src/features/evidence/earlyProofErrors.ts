@@ -1,4 +1,5 @@
 export function earlyProofError(message: string, code?: string) {
+  if (message.includes('VEHICLE_HANDOVER_REQUIRED')) return { code: 'VEHICLE_HANDOVER_REQUIRED', message: 'Xe chưa có xác nhận đã hết ca và về đúng bãi. Hãy kiểm tra Bảng tài hoặc liên hệ điều phối.', status: 409 };
   if (code === 'PGRST202' || code === '42P01' || code === '42883') return { code: 'MIGRATION_REQUIRED', message: 'Admin cần chạy migration 202612160003 để kích hoạt kiểm soát thao tác ảnh.', status: 503 };
   if (message.includes('PHOTO_OPERATION_PENDING')) return { code: 'PHOTO_OPERATION_PENDING', message: 'Bạn còn một xe đang chờ xác nhận. Hãy hoàn tất hoặc hủy bước chuẩn bị của xe đó trước.', status: 409 };
   if (message.includes('PHOTO_OPERATION_CLOSED')) return { code: 'PHOTO_OPERATION_CLOSED', message: 'Bước chuẩn bị này đã đóng. Hãy đồng bộ và chọn lại xe; ảnh cũ vẫn được giữ.', status: 409 };
