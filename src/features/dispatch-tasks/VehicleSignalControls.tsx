@@ -4,7 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { authFetch } from '@/infrastructure/auth/authFetch';
 import styles from './DutyRosterBoard.module.css';
 
-export type SignalPlan = { id: string; service_date: string; require_depot_handover: boolean };
+export type SignalPlan = { id: string; service_date: string };
 type ImportResult = { matched: number; saved: number; issues: string[]; counts: { outside: number; unmatched: number; invalid: number; ignored: number } };
 const localNow = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 19);
 
@@ -17,7 +17,7 @@ export async function updateVehicleSignal(input: object | FormData) {
   return result;
 }
 
-export function VehicleSignalControls({ plan, reload, canChangeGate }: { plan: SignalPlan; reload: () => void; canChangeGate: boolean }) {
+export function VehicleSignalControls({ plan, reload }: { plan: SignalPlan; reload: () => void }) {
   const [kind, setKind] = useState('handover');
   const [file, setFile] = useState<File | null>(null);
   const [observedAt, setObservedAt] = useState('');
@@ -41,15 +41,6 @@ export function VehicleSignalControls({ plan, reload, canChangeGate }: { plan: S
     finally { setBusy(false); }
   }
 
-  async function changeGate() {
-    const enabled = !plan.require_depot_handover;
-    if (!window.confirm(enabled ? `Yêu cầu báo hết ca trước khi nhận xe ngày ${plan.service_date}?` : `Tắt yêu cầu báo hết ca cho ngày ${plan.service_date}?`)) return;
-    setBusy(true);
-    try { await updateVehicleSignal({ action: 'gate', planId: plan.id, enabled }); reload(); }
-    catch (error) { setNotice(error instanceof Error ? error.message : 'Chưa đổi được quy tắc nhận xe.'); }
-    finally { setBusy(false); }
-  }
-
   return <details className={styles.signalTools}>
     <summary>Nhập báo hết ca hoặc trạng thái sạc</summary>
     <p>Ngày vận doanh {plan.service_date}</p>
@@ -65,6 +56,5 @@ export function VehicleSignalControls({ plan, reload, canChangeGate }: { plan: S
       {preview.issues.length > 0 && <ul>{preview.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>}
     </div>}
     {notice && <p role="status">{notice}</p>}
-    {canChangeGate && <button type="button" disabled={busy} onClick={() => void changeGate()}>{plan.require_depot_handover ? 'Tắt' : 'Bật'} yêu cầu báo hết ca cho ngày này</button>}
   </details>;
 }

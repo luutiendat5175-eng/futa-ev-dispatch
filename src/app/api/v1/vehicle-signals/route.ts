@@ -10,10 +10,9 @@ import { readWorkbookForImport } from '@/shared/spreadsheets/readWorkbook';
 
 const message = (text: string, status: number) => NextResponse.json({ error: { message: text } }, { status });
 const planDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const checkSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('check'), taskId: z.string().uuid(), reportedAt: z.string().datetime({ offset: true }), decision: z.enum(['confirmed','wrong_depot','revoked']) }),
-  z.object({ action: z.literal('gate'), planId: z.string().uuid(), enabled: z.boolean() }),
-]);
+const checkSchema = z.object({
+  action: z.literal('check'), taskId: z.string().uuid(), reportedAt: z.string().datetime({ offset: true }), decision: z.enum(['confirmed','wrong_depot','revoked']),
+});
 const readerSchema = z.object({
   serviceDate: planDate,
   observedAt: z.string().datetime({ offset: true }),
@@ -62,19 +61,11 @@ export async function POST(request: Request) {
     if (!machine && !formRequest) {
       const input = checkSchema.safeParse(await request.json());
       if (!input.success) return message('Thông tin xác nhận không hợp lệ.', 400);
-      if (input.data.action === 'check') {
-        const { taskId, decision, reportedAt } = input.data;
-        const result = await db.rpc('check_vehicle_handover', { p_actor: actor!.userId, p_task: taskId, p_decision: decision, p_reported_at: reportedAt });
-        if (result.error?.message.includes('HANDOVER_FORBIDDEN')) return message('Bạn không có quyền xác nhận xe này.', 403);
-        if (result.error?.message.includes('HANDOVER_')) return message('Xe hoặc báo hết ca đã thay đổi. Hãy làm mới Bảng tài.', 409);
-        if (result.error) throw result.error;
-      } else {
-        if (actor?.role !== 'admin') return message('Chỉ admin được đổi quy tắc nhận xe.', 403);
-        const { planId, enabled } = input.data;
-        const result = await db.from('daily_plans').update({ require_depot_handover: enabled }).eq('id', planId).select('id').maybeSingle();
-        if (result.error) throw result.error;
-        if (!result.data) return message('Kế hoạch đã thay đổi. Hãy tải lại trang.', 409);
-      }
+      const { taskId, decision, reportedAt } = input.data;
+      const result = await db.rpc('check_vehicle_handover', { p_actor: actor!.userId, p_task: taskId, p_decision: decision, p_reported_at: reportedAt });
+      if (result.error?.message.includes('HANDOVER_FORBIDDEN')) return message('Bạn không có quyền xác nhận xe này.', 403);
+      if (result.error?.message.includes('HANDOVER_')) return message('Xe hoặc báo hết ca đã thay đổi. Hãy làm mới Bảng tài.', 409);
+      if (result.error) throw result.error;
       return NextResponse.json({ ok: true });
     }
     if (!machine && actor?.role !== 'admin' && actor?.role !== 'dieu_phoi') return message('Chỉ admin và điều phối được nhập file đồng bộ.', 403);

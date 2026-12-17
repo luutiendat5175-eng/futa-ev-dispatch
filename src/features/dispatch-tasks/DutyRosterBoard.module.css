@@ -10,5 +10,34 @@
 .signalTools :is(button,select,input){max-width:100%;font:inherit}
 .signalTools button{border:1px solid #0f766e;border-radius:6px;padding:6px 8px;background:transparent;color:inherit;cursor:pointer}
 .signalTools button:disabled{opacity:.5;cursor:default}
-.awaitingShiftReport{opacity:.57}
-.awaitingShiftReport:focus-within{opacity:.88}
+.awaitingShiftReport td {
+  background: #edf2f7;
+  color: #334155;
+}
+
+.reportedShift td {
+  background: #fde68a;
+  color: #422006;
+}
+
+.reportedShift td:first-child {
+  box-shadow: inset 4px 0 #a16207;
+}
+
+.reportedShift td:nth-child(3) {
+  font-weight: 750;
+}
+
+:global(html.dark) tr.awaitingShiftReport td {
+  background: #243247;
+  color: #dbe5f1;
+}
+
+:global(html.dark) tr.reportedShift td {
+  background: #714908;
+  color: #fff4c2;
+}
+
+:global(html.dark) tr.reportedShift td:first-child {
+  box-shadow: inset 4px 0 #fbbf24;
+}

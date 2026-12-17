@@ -18,7 +18,7 @@ export async function GET() {
   }
   try {
   const db = createServiceRoleClient();
-  const { data: plan, error: planError } = await db.from('daily_plans').select('id,service_date,require_depot_handover').order('service_date', { ascending: false }).limit(1).maybeSingle();
+  const { data: plan, error: planError } = await db.from('daily_plans').select('id,service_date').order('service_date', { ascending: false }).limit(1).maybeSingle();
   if (signalSchemaMissing(planError)) return NextResponse.json({ error: { message: 'Cần chạy migration 202612170001 để hiển thị trạng thái xe.' } }, { status: 503 });
   if (planError) throw planError;
   if (!plan) return NextResponse.json({ routes: [] });

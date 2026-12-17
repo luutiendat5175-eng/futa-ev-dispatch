@@ -1,12 +1,12 @@
 # Theo dõi bàn giao tại bãi và tình trạng sạc
 
-Chạy lần lượt `202612170001_vehicle_readiness_and_charging.sql` và `202612170002_automatic_shift_reports.sql` sau migration `202612160003`, rồi deploy bản web tương ứng. Admin có thể bật yêu cầu báo hết ca cho kế hoạch đang mở trong Bảng tài. Sau khi thử nguồn tự động, có thể đặt `SHIFT_SHEET_REQUIRE_REPORT=true` để tự bật yêu cầu ở lần đầu đồng bộ có xe khớp của mỗi kế hoạch. Admin vẫn có thể tắt cho phần còn lại của kế hoạch đó.
+Chạy lần lượt `202612170001_vehicle_readiness_and_charging.sql`, `202612170002_automatic_shift_reports.sql` và `202612180001_shift_reports_display_only.sql` sau migration `202612160003`, rồi deploy bản web tương ứng.
 
 ## Báo hết ca và xác nhận tại bãi
 
-1. Lái xe buýt đỗ xe rồi gửi Form. Dòng xe **Chưa nhận** hiển thị mờ cho đến khi có phản hồi khớp biển số và ngày vận doanh, sau đó trở lại màu trạng thái bình thường.
+1. Lái xe buýt đỗ xe rồi gửi Form. Trong nhóm **Chưa nhận**, nền xám là xe chưa có báo hết ca, nền vàng đậm là xe đã có phản hồi khớp biển số và ngày vận doanh.
 2. Nếu phát hiện xe sai bãi, điều phối trong phạm vi trạm bấm **Báo sai bãi**. Một phản hồi Form lặp lại vẫn giữ dấu này. Điều phối chọn **Gỡ đánh dấu** sau khi xử lý.
-3. Khi kế hoạch bật yêu cầu báo hết ca, các đường nhận xe tại bãi kiểm tra phía máy chủ cả lúc chuẩn bị và lúc xác nhận nhận xe. Trạng thái bàn giao do Form ghi nhận, bãi hiện trên app là bãi dự kiến theo PA.
+3. Lái xe di dời có thể nhận xe ngay cả khi thiếu phản hồi Form. Dữ liệu báo hết ca chỉ hỗ trợ đối chiếu trên Bảng tài. Bãi hiện trên app là bãi dự kiến theo PA.
 4. Khi Google Sheet tạm gián đoạn, có thể dùng Excel hoặc CSV được phép tải. Trong **Bảng tài → Nhập báo hết ca hoặc trạng thái sạc**, chọn **Google Sheet báo hết ca**, đối chiếu rồi bấm **Lưu xe khớp**. File nhận cặp cột **Dấu thời gian** và **BIỂN** của nguồn hiện tại, cũng hỗ trợ **Thời gian thao tác** và **Biển số xe**.
 
 Để chọn phản hồi thuộc một đêm vận hành, bản đầu dùng cửa sổ từ 12:00 ngày trước đến trước 12:00 ngày vận doanh, theo giờ Việt Nam. Ví dụ, báo lúc 23:45 ngày 17/12 thuộc Bảng tài ngày 18/12. Đối chiếu cửa sổ này với mẫu thực tế trong đợt thử.

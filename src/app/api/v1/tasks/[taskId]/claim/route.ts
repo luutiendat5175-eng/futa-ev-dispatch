@@ -31,7 +31,6 @@ export async function POST(_request: Request, context: RouteContext<'/api/v1/tas
   });
 
   if (claimError) {
-    if (claimError.message.includes('VEHICLE_HANDOVER_REQUIRED')) return error('VEHICLE_HANDOVER_REQUIRED', 'Xe chưa đủ điều kiện nhận. Hãy kiểm tra báo hết ca và bãi trong Bảng tài.', 409);
     const isUnavailable = claimError.message.includes('TASK_NOT_AVAILABLE');
     const isMoving = claimError.message.includes('EMPLOYEE_ACTIVE_TASK');
     const cooldown = claimError.message.match(/EMPLOYEE_RECEIVE_COOLDOWN:(\d+)/)?.[1];

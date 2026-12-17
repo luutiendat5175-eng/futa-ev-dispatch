@@ -28,7 +28,7 @@ async function bootstrap() {
     create function public.record_priority_violation_for_claim(uuid,uuid) returns void language sql as $$ select $$;`);
   await pg.exec(fn('supabase/migrations/202608160019_operating_date_and_claim_repair.sql','can_access_station'));
   for (const name of ['claim_dispatch_task','transition_dispatch_task']) await pg.exec(fn('supabase/migrations/202608190023_fast_turnaround_and_attendance.sql',name));
-  for (const file of ['202612080001_google_drive_photo_index.sql','202612160001_atomic_drive_task_proof.sql','202612160002_early_photo_upload.sql','202612160003_single_photo_operation.sql','202612170001_vehicle_readiness_and_charging.sql','202612170002_automatic_shift_reports.sql']) await pg.exec(fs.readFileSync(`supabase/migrations/${file}`,'utf8'));
+  for (const file of ['202612080001_google_drive_photo_index.sql','202612160001_atomic_drive_task_proof.sql','202612160002_early_photo_upload.sql','202612160003_single_photo_operation.sql','202612170001_vehicle_readiness_and_charging.sql','202612170002_automatic_shift_reports.sql','202612180001_shift_reports_display_only.sql']) await pg.exec(fs.readFileSync(`supabase/migrations/${file}`,'utf8'));
 }
 const rpcParams = {
   get_open_photo_operation: ['p_actor_id'], open_photo_operation: ['p_actor_id','p_task_id','p_expected_status'], cancel_photo_operation: ['p_actor_id','p_operation_id'],
@@ -161,7 +161,7 @@ async function vehicleSignals(){
   assert.ok(inOperatingNight('2026-12-17T16:55:00Z','2026-12-18'));
   assert.equal(chargingLabel('charging','2026-12-17T16:55:00Z',Date.parse('2026-12-17T16:58:00Z')),'Đang sạc');
   assert.equal(chargingLabel('charging','2026-12-17T16:55:00Z',Date.parse('2026-12-17T17:02:00Z')),'Dữ liệu sạc cũ');
-  const [driver, manager, foreignManager]=await seed(3);
+  const [driver, manager, foreignManager, driverWithoutReport]=await seed(4);
   await pg.query("update profiles set role='admin' where id=$1",[manager.actor]);
   await pg.query("update profiles set role='dieu_phoi' where id=$1",[foreignManager.actor]);
   await pg.query('delete from employee_station_base_assignments where profile_id=$1',[foreignManager.actor]);
@@ -171,8 +171,12 @@ async function vehicleSignals(){
   const {rows:[{vehicle_id:vehicle}]}=await pg.query('select vehicle_id from dispatch_tasks where id=$1',[driver.task]);
   await pg.query('update daily_plans set require_depot_handover=true where id=$1',[plan]);
   try {
-    assert.equal((await begin(driver)).body.error.code,'VEHICLE_HANDOVER_REQUIRED');
-    await assert.rejects(pg.query("update dispatch_tasks set status='nhan_xe_dau_ben' where id=$1",[driver.task]),/VEHICLE_HANDOVER_REQUIRED/);
+    await pg.query("select set_config('request.jwt.claim.sub',$1,false)",[driverWithoutReport.actor]);
+    const claimed=await pg.query('select (public.claim_dispatch_task($1)).assigned_profile_id as assigned',[driverWithoutReport.task]);
+    assert.equal(claimed.rows[0].assigned,driverWithoutReport.actor,'The legacy setting cannot block a claim without a report');
+    const unreportedProof=await upload(driverWithoutReport);
+    assert.equal(unreportedProof.status,200,'An unreported vehicle can start a photo operation');
+    assert.equal((await post(driverWithoutReport.actor,driverWithoutReport.task,'confirm',confirmBody([unreportedProof.body.uploadId]))).status,200,'An unreported vehicle can be confirmed');
     const reportAt='2098-12-31T15:00:00Z';
     const save=(kind,rows)=>pg.query('select public.import_vehicle_signals($1,$2,$3::jsonb,$4) as count',[plan,kind,JSON.stringify(rows),manager.actor]);
     const check=(actor,decision,reportedAt=reportAt)=>pg.query('select public.check_vehicle_handover($1,$2,$3,$4)',[actor,driver.task,decision,reportedAt]);
@@ -181,18 +185,17 @@ async function vehicleSignals(){
     const deniedImport=await pg.query('select public.import_vehicle_signals($1,$2,$3::jsonb,$4) as count',[plan,'handover',JSON.stringify([{vehicle_id:vehicle,reported_at:'2098-12-31T15:01:00Z'}]),foreignManager.actor]);
     assert.equal(deniedImport.rows[0].count,0,'A coordinator cannot import data for a different station');
     assert.equal((await save('handover',[{vehicle_id:vehicle,reported_at:reportAt}])).rows[0].count,0);
-    assert.equal((await begin(driver)).status,200,'A matched form should make the vehicle available automatically');
+    assert.equal((await begin(driver)).status,200);
     await assert.rejects(check(foreignManager.actor,'confirmed'),/HANDOVER_FORBIDDEN/);
     await check(manager.actor,'wrong_depot'); assert.equal((await pg.query("select public.vehicle_handover_status($1,$2,$3)->>'ready' as ready",[plan,vehicle,depot])).rows[0].ready,'false');
     await check(manager.actor,'confirmed'); const opened=await begin(driver);assert.equal(opened.status,200);
-    await check(manager.actor,'revoked');assert.equal((await upload(driver,0,opened.body.operation.id)).status,409);
-    await check(manager.actor,'confirmed');const proof=await upload(driver,0,opened.body.operation.id);assert.equal(proof.status,200);
+    await check(manager.actor,'revoked');const proof=await upload(driver,0,opened.body.operation.id);assert.equal(proof.status,200);
     await check(manager.actor,'wrong_depot');
     const newer='2098-12-31T15:01:00Z';await save('handover',[{vehicle_id:vehicle,reported_at:newer}]);
     const confirm={...confirmBody([proof.body.uploadId]),operationId:opened.body.operation.id};
-    assert.equal((await post(driver.actor,driver.task,'confirm',confirm)).status,409,'A repeated report must not silently clear a wrong-depot exception');
+    assert.equal((await pg.query("select public.vehicle_handover_status($1,$2,$3)->>'decision' as decision",[plan,vehicle,depot])).rows[0].decision,'wrong_depot');
     await assert.rejects(check(manager.actor,'confirmed'),/HANDOVER_REPORT_CHANGED/);
-    await check(manager.actor,'confirmed',newer);assert.equal((await post(driver.actor,driver.task,'confirm',confirm)).status,200);
+    assert.equal((await post(driver.actor,driver.task,'confirm',confirm)).status,200,'An advisory depot marking does not block confirmation');
     await pg.query("update dispatch_tasks set status='giao_tram_sac',assigned_profile_id=null where id=$1",[driver.task]);
     const returnOperation=await operation(manager.actor,'GET');assert.equal(returnOperation.status,403);
     const returnOpened=await operation(driver.actor,'POST',{taskId:driver.task,expectedStatus:'giao_tram_sac'});assert.equal(returnOpened.status,200,'Receive at station continues after outbound');
@@ -211,13 +214,12 @@ async function vehicleSignals(){
     assert.equal((await pg.query('select imported_by from vehicle_shift_reports where daily_plan_id=$1',[todayPlan])).rows[0].imported_by,null);
     assert.equal((await pg.query('select count(*)::int as count from vehicle_shift_feed_updates where daily_plan_id=$1',[todayPlan])).rows[0].count,1);
     await pg.query('select public.save_shift_sheet_progress($1,$2,$3,$4,$5)',['test-sheet',todayPlan,serviceDate,100,true]);
-    assert.equal((await pg.query('select require_depot_handover from daily_plans where id=$1',[todayPlan])).rows[0].require_depot_handover,true);
-    await pg.query('update daily_plans set require_depot_handover=false where id=$1',[todayPlan]);
+    assert.equal((await pg.query('select require_depot_handover from daily_plans where id=$1',[todayPlan])).rows[0].require_depot_handover,false);
     await pg.query('select public.save_shift_sheet_progress($1,$2,$3,$4,$5)',['test-sheet',todayPlan,serviceDate,98,true]);
     assert.equal((await pg.query('select require_depot_handover from daily_plans where id=$1',[todayPlan])).rows[0].require_depot_handover,false);
     assert.equal((await pg.query('select next_row from vehicle_shift_sheet_progress where source_key=$1',['test-sheet'])).rows[0].next_row,100);
   } finally {await pg.query('update daily_plans set require_depot_handover=false where id=$1',[plan]);}
-  console.log('PASS vehicle signals: operating night, duplicate import, depot scope, wrong depot, revocation, claim and confirm guard, return flow, stale charging report');
+  console.log('PASS vehicle signals: claim, photo and confirmation without report, depot markings, return flow, deduplicated reports and sheet progress');
 }
 
 async function vehicleSignalImports(){

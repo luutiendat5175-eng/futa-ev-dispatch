@@ -107,7 +107,7 @@ export async function syncShiftSheet() {
   }
   const updated = await db.rpc('save_shift_sheet_progress', {
     p_source: config.source, p_plan: plan.data.id, p_date: serviceDate,
-    p_next_row: first + Math.max(times.length, plates.length), p_require_report: matched.length > 0 && process.env.SHIFT_SHEET_REQUIRE_REPORT === 'true',
+    p_next_row: first + Math.max(times.length, plates.length), p_require_report: false,
   });
   if (updated.error) throw updated.error;
   return { serviceDate, matched: matched.length, saved, invalid, unmatched: reports.size - matched.length };
