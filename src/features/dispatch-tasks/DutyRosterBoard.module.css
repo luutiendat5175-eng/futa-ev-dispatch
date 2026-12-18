@@ -10,6 +10,71 @@
 .signalTools :is(button,select,input){max-width:100%;font:inherit}
 .signalTools button{border:1px solid #0f766e;border-radius:6px;padding:6px 8px;background:transparent;color:inherit;cursor:pointer}
 .signalTools button:disabled{opacity:.5;cursor:default}
+.rosterScroll {
+  display: flex;
+  flex-flow: row nowrap;
+  align-items: flex-start;
+  gap: 14px;
+  max-width: 100%;
+  overflow-x: auto;
+  padding-bottom: 10px;
+}
+
+.routeTable {
+  flex: 0 0 auto;
+  width: max-content;
+  min-width: min(100%, 560px);
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.routeTable h3,
+.routeTable h4 {
+  margin: 0;
+  padding: 8px 12px;
+}
+
+.routeTable h3 {
+  background: #f8fafc;
+  font-size: 15px;
+}
+
+.routeTable h4 {
+  border-top: 1px solid #e2e8f0;
+  color: #475569;
+  font-size: 12px;
+}
+
+.routeTable table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.routeTable th,
+.routeTable td {
+  border-top: 1px solid #e2e8f0;
+  padding: 7px 8px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.routeTable th {
+  background: #fefce8;
+  color: #713f12;
+  font-weight: 750;
+}
+
+.routeTable :global(.roster-charged) td { background: #dcfce7; }
+.routeTable :global(.roster-waiting) td { background: #fef9c3; }
+.routeTable :global(.roster-outbound) td { background: #dbeafe; }
+.routeTable :global(.roster-returning) td { background: #ffedd5; }
+:global(html.dark) .routeTable :global(.roster-charged) td { background: #164e3a; }
+:global(html.dark) .routeTable :global(.roster-waiting) td { background: #514617; }
+:global(html.dark) .routeTable :global(.roster-outbound) td { background: #183b67; }
+:global(html.dark) .routeTable :global(.roster-returning) td { background: #633719; }
+
 .awaitingShiftReport td {
   background: #edf2f7;
   color: #334155;

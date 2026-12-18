@@ -65,9 +65,14 @@ async function downloadWorkbook(interactive) {
     await page.getByRole('columnheader', { name: 'Mã phiên sạc', exact: true }).waitFor({ timeout: 25000 }).catch(() => {
       throw new Error('Không thấy bảng phiên sạc. Kiểm tra phiên đăng nhập FUTA EV bằng --login.');
     });
-    await page.getByRole('button', { name: /^(Tất cả|Đang sạc)\s/ }).click({ timeout: 15000 });
-    await page.getByRole('link', { name: 'Đang sạc', exact: true }).click({ timeout: 15000 });
-    await page.getByRole('button', { name: /^Đang sạc\s/ }).waitFor({ timeout: 15000 });
+    const chargingFilter = page.locator('.dropdown').filter({
+      has: page.getByRole('link', { name: 'Đang sạc', exact: true, includeHidden: true }),
+    }).filter({
+      has: page.getByRole('link', { name: 'Khởi tạo', exact: true, includeHidden: true }),
+    });
+    await chargingFilter.getByRole('button', { name: /^(Tất cả|Đang sạc)(\s|$)/ }).click({ timeout: 15000 });
+    await chargingFilter.getByRole('link', { name: 'Đang sạc', exact: true }).click({ timeout: 15000 });
+    await page.getByRole('button', { name: /^Đang sạc(\s|$)/ }).waitFor({ timeout: 15000 });
     await page.getByText('Tải xuống', { exact: true }).click({ timeout: 15000 });
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('button', { name: /30 ngày gần nhất/ }).click({ timeout: 15000 });
@@ -127,6 +132,8 @@ async function main() {
 }
 
 main().catch(error => {
-  logResult(error.message.split('\n')[0]);
+  const lines = error.message.split('\n');
+  const waitingFor = lines.find(line => line.trim().startsWith('- waiting for '));
+  logResult([lines[0], waitingFor?.trim()].filter(Boolean).join(' '));
   process.exitCode = 1;
 });
