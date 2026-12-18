@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import * as XLSX from 'xlsx';
 import { inOperatingNight, plateKey, readSignalRows, sourceSoc, sourceTime, textKey } from '../src/domain/vehicle-signals/observations.ts';
@@ -10,6 +10,7 @@ const args = process.argv.slice(2);
 const fileArg = args.find(arg => !arg.startsWith('--'));
 const profile = resolve(process.env.FUTA_CHARGING_BROWSER_PROFILE || join(process.env.LOCALAPPDATA || process.cwd(), 'FUTA-EV-Dispatch', 'charging-browser'));
 const runLog = process.env.FUTA_CHARGING_LOG;
+const loginMarker = join(profile, '.futa-charging-ready');
 
 function logResult(message) {
   console.log(message);
@@ -56,6 +57,8 @@ async function downloadWorkbook(interactive) {
     await page.goto(sourceUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
     if (interactive) {
       console.log('Đăng nhập FUTA EV trong cửa sổ rồi đóng trình duyệt khi thấy danh sách phiên sạc.');
+      await page.getByRole('columnheader', { name: 'Mã phiên sạc', exact: true }).waitFor({ timeout: 0 });
+      writeFileSync(loginMarker, new Date().toISOString());
       await new Promise(resolveClose => browser.once('close', resolveClose));
       return null;
     }
@@ -100,6 +103,7 @@ async function main() {
   const interactive = args.includes('--login');
   const dryRun = args.includes('--dry-run');
   const token = process.env.STATION_READER_TOKEN;
+  if (args.includes('--scheduled') && !existsSync(loginMarker)) return;
   if (!interactive && !dryRun && (!token || token.length < 32)) throw new Error('Thiếu STATION_READER_TOKEN trên máy đồng bộ.');
   const downloaded = fileArg ? { bytes: readFileSync(fileArg), observedAt: statSync(fileArg).mtime.toISOString() } : await downloadWorkbook(interactive);
   if (!downloaded) return;
