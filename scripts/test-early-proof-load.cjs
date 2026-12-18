@@ -28,7 +28,7 @@ async function bootstrap() {
     create function public.record_priority_violation_for_claim(uuid,uuid) returns void language sql as $$ select $$;`);
   await pg.exec(fn('supabase/migrations/202608160019_operating_date_and_claim_repair.sql','can_access_station'));
   for (const name of ['claim_dispatch_task','transition_dispatch_task']) await pg.exec(fn('supabase/migrations/202608190023_fast_turnaround_and_attendance.sql',name));
-  for (const file of ['202612080001_google_drive_photo_index.sql','202612160001_atomic_drive_task_proof.sql','202612160002_early_photo_upload.sql','202612160003_single_photo_operation.sql','202612170001_vehicle_readiness_and_charging.sql','202612170002_automatic_shift_reports.sql','202612180001_shift_reports_display_only.sql']) await pg.exec(fs.readFileSync(`supabase/migrations/${file}`,'utf8'));
+  for (const file of ['202612080001_google_drive_photo_index.sql','202612160001_atomic_drive_task_proof.sql','202612160002_early_photo_upload.sql','202612160003_single_photo_operation.sql','202612170001_vehicle_readiness_and_charging.sql','202612170002_automatic_shift_reports.sql','202612180001_shift_reports_display_only.sql','202612180002_refresh_roster_on_charging_updates.sql']) await pg.exec(fs.readFileSync(`supabase/migrations/${file}`,'utf8'));
 }
 const rpcParams = {
   get_open_photo_operation: ['p_actor_id'], open_photo_operation: ['p_actor_id','p_task_id','p_expected_status'], cancel_photo_operation: ['p_actor_id','p_operation_id'],
@@ -160,7 +160,8 @@ async function vehicleSignals(){
   assert.equal(sourceSoc('0%'),0);assert.equal(sourceSoc(''),null);assert.equal(sourceSoc('101%'),undefined);
   assert.ok(inOperatingNight('2026-12-17T16:55:00Z','2026-12-18'));
   assert.equal(chargingLabel('charging','2026-12-17T16:55:00Z',Date.parse('2026-12-17T16:58:00Z')),'Đang sạc');
-  assert.equal(chargingLabel('charging','2026-12-17T16:55:00Z',Date.parse('2026-12-17T17:02:00Z')),'Dữ liệu sạc cũ');
+  assert.equal(chargingLabel('charging','2026-12-17T16:55:00Z',Date.parse('2026-12-17T17:05:00Z')),'Đang sạc');
+  assert.equal(chargingLabel('charging','2026-12-17T16:55:00Z',Date.parse('2026-12-17T17:16:00Z')),'Dữ liệu sạc cũ');
   const [driver, manager, foreignManager, driverWithoutReport]=await seed(4);
   await pg.query("update profiles set role='admin' where id=$1",[manager.actor]);
   await pg.query("update profiles set role='dieu_phoi' where id=$1",[foreignManager.actor]);

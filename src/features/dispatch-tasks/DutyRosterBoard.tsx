@@ -31,6 +31,11 @@ const locations = ['Trạm sạc', 'Đang về sạc', 'Đang trả xe', 'Đã s
 const formatTime = (value: string) => new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit',
 }).format(new Date(value));
+const formatUpdatedAt = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short',
+});
+const buildAt = process.env.NEXT_PUBLIC_DISPATCH_BUILD_AT;
+const buildVersion = process.env.NEXT_PUBLIC_DISPATCH_BUILD_VERSION;
 const locationClass = (location: string) => location === 'Đã sạc' ? 'roster-charged' : location === 'Chưa nhận' ? 'roster-waiting' : location === 'Đang về sạc' ? 'roster-outbound' : location === 'Đang trả xe' ? 'roster-returning' : '';
 function rosterRowClass(row: Row, handoverFeedActive: boolean) {
   if (row.location === 'Chưa nhận' && handoverFeedActive && row.signals) {
@@ -119,7 +124,7 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
     const signals = row.signals;
     if (row.location === 'Trạm sạc' && signals?.charging) {
       const { soc, state, observedAt, source } = signals.charging;
-      return <><b>{chargingLabel(state, observedAt, now)} · {soc === null ? 'Chưa có % pin' : `${soc}%`}</b><small className={styles.signalNote}>{source === 'excel' ? 'Ghi nhận từ Excel' : 'Đồng bộ'} {formatTime(observedAt)}</small></>;
+      return <><b>{chargingLabel(state, observedAt, now)} · {soc === null ? 'Chưa có % pin' : `${soc}%`}</b><small className={styles.signalNote}>{source === 'excel' ? 'Lấy từ Excel lúc' : 'Cập nhật pin lúc'} <time dateTime={observedAt}>{formatUpdatedAt.format(new Date(observedAt))}</time></small></>;
     }
     if (row.location !== 'Chưa nhận' || !signals?.reportAt || !row.taskId || !row.depotId || (role !== 'admin' && role !== 'dieu_phoi')) return row.location;
     const decision = signals.depotDecision;
@@ -170,6 +175,7 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
   return <section className="roster-panel">
     <div className="roster-heading">
       <h2>{view === 'balance' ? 'Cân đối xe theo vị trí' : 'Xem theo bảng tài'}</h2>
+      {view === 'roster' && buildAt && <small className={styles.signalNote}>Bản cập nhật <time dateTime={buildAt}>{formatUpdatedAt.format(new Date(buildAt))}</time>{buildVersion && ` · ${buildVersion}`}</small>}
       <p>{view === 'balance' ? 'Theo trạng thái, trạm sạc và bãi đỗ gốc. Mở từng thẻ để xem BSX, tuyến và đầu bến.' : handoverFeedActive ? 'Xe chưa nhận: vàng nếu đã báo hết ca, xám nếu chưa báo · Xanh lá: đã sạc · Xanh dương: đang về sạc · Cam: đang trả xe.' : 'Vàng: chưa nhận · Xanh lá: đã sạc · Xanh dương: đang về sạc · Cam: đang trả xe.'}</p>
       {role === 'admin' && <div className="roster-filters">
         <label>Tuyến<select value={routeFilter} onChange={(event) => setRouteFilter(event.target.value)}><option value="">Tất cả tuyến</option>{routes.map((route) => <option key={route.routeCode} value={route.routeCode}>Tuyến {route.routeCode}</option>)}</select></label>

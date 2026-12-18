@@ -1,0 +1,128 @@
+import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import * as XLSX from 'xlsx';
+import { inOperatingNight, plateKey, readSignalRows, sourceSoc, sourceTime, textKey } from '../src/domain/vehicle-signals/observations.ts';
+
+const sourceUrl = 'https://admin.futaev.vn/charge-transaction';
+const destination = 'https://futa-ev-dispatch.vercel.app/api/v1/vehicle-signals';
+const supportedStates = new Set(['dang sac', 'charging', 'da ket thuc', 'finished', 'completed']);
+const args = process.argv.slice(2);
+const fileArg = args.find(arg => !arg.startsWith('--'));
+const profile = resolve(process.env.FUTA_CHARGING_BROWSER_PROFILE || join(process.env.LOCALAPPDATA || process.cwd(), 'FUTA-EV-Dispatch', 'charging-browser'));
+const runLog = process.env.FUTA_CHARGING_LOG;
+
+function logResult(message) {
+  console.log(message);
+  if (!runLog) return;
+  mkdirSync(dirname(runLog), { recursive: true });
+  appendFileSync(runLog, `${new Date().toISOString()} ${message}\n`, 'utf8');
+}
+
+function dateInput(isoDate) {
+  return isoDate.split('-').reverse().join('/');
+}
+
+function selectedRows(bytes, observedAt) {
+  const book = XLSX.read(bytes, { type: 'buffer' });
+  const sheet = book.Sheets[book.SheetNames[0]];
+  const range = XLSX.utils.decode_range(sheet?.['!ref'] ?? 'A1');
+  if (!sheet || range.e.r > 60000 || range.e.c > 80) throw new Error('File Excel thiếu bảng phiên sạc hoặc có kích thước bất thường.');
+  const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: false, dateNF: 'dd/mm/yyyy hh:mm:ss' });
+  const serviceDate = new Date(Date.parse(observedAt) + 19 * 3600000).toISOString().slice(0, 10);
+  const rows = readSignalRows(matrix, 'charging').flatMap(row => {
+    const plate = plateKey(row.plate);
+    const startedAt = sourceTime(row.startedAt);
+    const finishedAt = sourceTime(row.finishedAt);
+    const soc = sourceSoc(row.soc);
+    const status = textKey(row.status);
+    const station = String(row.station ?? '').trim();
+    const sessionId = String(row.sessionId ?? '').trim();
+    if (!supportedStates.has(status) || !startedAt || !inOperatingNight(startedAt, serviceDate) || startedAt > observedAt
+      || !/^[A-Z0-9]{5,15}$/.test(plate) || !station || !sessionId || typeof soc !== 'number') return [];
+    return [{ plate, startedAt, ...(finishedAt ? { finishedAt } : {}), status, soc, station, sessionId }];
+  });
+  return { serviceDate, observedAt, rows };
+}
+
+async function downloadWorkbook(interactive) {
+  const { chromium } = await import('playwright');
+  const browser = await chromium.launchPersistentContext(profile, {
+    channel: process.env.FUTA_CHARGING_BROWSER_CHANNEL || 'msedge',
+    headless: !interactive,
+    acceptDownloads: true,
+  });
+  try {
+    const page = browser.pages()[0] ?? await browser.newPage();
+    await page.goto(sourceUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    if (interactive) {
+      console.log('Đăng nhập FUTA EV trong cửa sổ rồi đóng trình duyệt khi thấy danh sách phiên sạc.');
+      await new Promise(resolveClose => browser.once('close', resolveClose));
+      return null;
+    }
+    await page.getByRole('columnheader', { name: 'Mã phiên sạc', exact: true }).waitFor({ timeout: 25000 }).catch(() => {
+      throw new Error('Không thấy bảng phiên sạc. Kiểm tra phiên đăng nhập FUTA EV bằng --login.');
+    });
+    await page.getByRole('button', { name: /^(Tất cả|Đang sạc)\s/ }).click({ timeout: 15000 });
+    await page.getByRole('link', { name: 'Đang sạc', exact: true }).click({ timeout: 15000 });
+    await page.getByRole('button', { name: /^Đang sạc\s/ }).waitFor({ timeout: 15000 });
+    await page.getByText('Tải xuống', { exact: true }).click({ timeout: 15000 });
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: /30 ngày gần nhất/ }).click({ timeout: 15000 });
+    await dialog.getByRole('link', { name: 'Tùy chọn', exact: true }).click({ timeout: 15000 });
+    const utcVietnam = Date.now() + 7 * 3600000;
+    const localDay = new Date(utcVietnam).toISOString().slice(0, 10);
+    const previousDay = new Date(utcVietnam - 86400000).toISOString().slice(0, 10);
+    const firstDay = new Date(utcVietnam).getUTCHours() >= 12 ? localDay : previousDay;
+    const dates = dialog.getByRole('textbox', { name: 'DD/MM/YYYY' });
+    const requestedDates = [firstDay, localDay].map(dateInput);
+    for (const [index, target] of requestedDates.entries()) {
+      const picker = dates.nth(index);
+      await picker.fill(target);
+      await picker.press('Tab');
+    }
+    const chosenDates = await dates.evaluateAll(inputs => inputs.map(input => input.value));
+    if (chosenDates.some((date, index) => date !== requestedDates[index]) || chosenDates.length !== 2) {
+      throw new Error('Khoảng ngày xuất Excel chưa chính xác.');
+    }
+    const [download] = await Promise.all([
+      page.waitForEvent('download', { timeout: 420000 }),
+      dialog.getByText('Tải xuống', { exact: true }).last().click({ timeout: 15000 }),
+    ]);
+    if (!/\.xlsx$/i.test(download.suggestedFilename())) throw new Error('FUTA EV không trả về file XLSX.');
+    const filePath = await download.path();
+    return { bytes: readFileSync(filePath), observedAt: statSync(filePath).mtime.toISOString() };
+  } finally {
+    await browser.close();
+  }
+}
+
+async function main() {
+  const interactive = args.includes('--login');
+  const dryRun = args.includes('--dry-run');
+  const token = process.env.STATION_READER_TOKEN;
+  if (!interactive && !dryRun && (!token || token.length < 32)) throw new Error('Thiếu STATION_READER_TOKEN trên máy đồng bộ.');
+  const downloaded = fileArg ? { bytes: readFileSync(fileArg), observedAt: statSync(fileArg).mtime.toISOString() } : await downloadWorkbook(interactive);
+  if (!downloaded) return;
+  const payload = selectedRows(downloaded.bytes, downloaded.observedAt);
+  logResult(JSON.stringify({ serviceDate: payload.serviceDate, observedAt: payload.observedAt, rows: payload.rows.length, dryRun }));
+  if (dryRun || !payload.rows.length) return;
+  for (let offset = 0; offset < payload.rows.length; offset += 2000) {
+    const response = await fetch(destination, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(45000),
+      headers: { 'Content-Type': 'application/json', 'x-station-reader-token': token },
+      body: JSON.stringify({ ...payload, rows: payload.rows.slice(offset, offset + 2000) }),
+    });
+    if (response.status === 404 && (await response.json().catch(() => null))?.error?.message === 'Ngày vận doanh này chưa có Bảng tài.') {
+      logResult(`Chưa có Bảng tài ngày ${payload.serviceDate}. Sẽ kiểm tra lại ở lượt sau.`);
+      return;
+    }
+    if (!response.ok) throw new Error(`Máy chủ import báo HTTP ${response.status}.`);
+    const { matched, saved, counts } = await response.json();
+    logResult(JSON.stringify({ matched, saved, counts }));
+  }
+}
+
+main().catch(error => {
+  logResult(error.message.split('\n')[0]);
+  process.exitCode = 1;
+});

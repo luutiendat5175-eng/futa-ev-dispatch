@@ -29,7 +29,7 @@ export function inOperatingNight(value: string, serviceDate: string) {
 
 export function chargingLabel(state: 'charging' | 'finished', observedAt: string, now: number) {
   if (state === 'finished') return 'Pin cuối phiên';
-  return now - Date.parse(observedAt) > 6 * 60000 ? 'Dữ liệu sạc cũ' : 'Đang sạc';
+  return now - Date.parse(observedAt) > 20 * 60000 ? 'Dữ liệu sạc cũ' : 'Đang sạc';
 }
 
 export function sourceSoc(value: unknown): number | null | undefined {
@@ -46,3 +46,26 @@ export type VehicleSignals = {
   checkedAt: string | null;
   charging: { state: 'charging' | 'finished'; soc: number | null; observedAt: string; source: string } | null;
 };
+
+export function readSignalRows(matrix: unknown[][], kind: string) {
+  const headingsIndex = matrix.findIndex((row, index) => index < 30 && row.some(cell => vehiclePlateHeadings.includes(textKey(cell))));
+  if (headingsIndex < 0) throw new Error('Không tìm thấy cột biển số xe trong file.');
+
+  const headings = matrix[headingsIndex].map(textKey);
+  const find = (...labels: string[]) => headings.findIndex(cell => labels.includes(cell));
+  const plate = find(...vehiclePlateHeadings);
+  const start = kind === 'handover' ? find(...reportTimeHeadings) : find('thoi gian bat dau', 'bat dau');
+  const station = find('tram sac', 'ten tram sac');
+  const session = find('ma phien sac', 'ma phien');
+  const status = find('trang thai', 'trang thai phien sac');
+  const soc = find('soc ket thuc', 'soc hien tai', 'pin hien tai', 'phan tram pin');
+  const end = find('thoi gian ket thuc', 'ket thuc');
+
+  if (start < 0 || (kind === 'charging' && [station, session, status, soc, end].some(index => index < 0))) {
+    throw new Error(kind === 'handover' ? 'Cần cột thời gian gửi Form hoặc thời gian thao tác.' : 'File cần mã phiên, trạm, trạng thái, SOC và giờ bắt đầu/kết thúc.');
+  }
+
+  return matrix.slice(headingsIndex + 1).filter(row => row.some(cell => String(cell ?? '').trim())).map(row => ({
+    plate: row[plate], startedAt: row[start], station: row[station], sessionId: row[session], status: row[status], soc: row[soc], finishedAt: row[end],
+  }));
+}

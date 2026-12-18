@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
 import { z } from 'zod';
-import { inOperatingNight, plateKey, reportTimeHeadings, sourceSoc, sourceTime, stationKey, textKey, vehiclePlateHeadings } from '@/domain/vehicle-signals/observations';
+import { inOperatingNight, plateKey, readSignalRows, sourceSoc, sourceTime, stationKey, textKey } from '@/domain/vehicle-signals/observations';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 import { readSignalPages, signalSchemaMissing } from '@/infrastructure/vehicle-signals/data';
@@ -24,24 +24,6 @@ const readerSchema = z.object({
 });
 type Incoming = { plate: unknown; startedAt: unknown; station?: unknown; sessionId?: unknown; status?: unknown; soc?: unknown; finishedAt?: unknown };
 type TaskMatch = { vehicle_id: string; to_station_id: string; vehicles: { license_plate: string }; charging_stations: { name: string; code: string } };
-
-function excelRows(matrix: unknown[][], kind: string): Incoming[] {
-  const headers = matrix.findIndex((row, i) => i < 30 && row.some(cell => vehiclePlateHeadings.includes(textKey(cell))));
-  if (headers < 0) throw new Error('Không tìm thấy cột biển số xe trong file.');
-  const headings = matrix[headers].map(textKey);
-  const find = (...labels: string[]) => headings.findIndex(cell => labels.includes(cell));
-  const plate = find(...vehiclePlateHeadings);
-  const start = kind === 'handover' ? find(...reportTimeHeadings) : find('thoi gian bat dau','bat dau');
-  const station = find('tram sac','ten tram sac'), session = find('ma phien sac','ma phien'), status = find('trang thai','trang thai phien sac');
-  const soc = find('soc ket thuc','soc hien tai','pin hien tai','phan tram pin');
-  const end = find('thoi gian ket thuc','ket thuc');
-  if (start < 0 || (kind === 'charging' && [station, session, status, soc, end].some(index => index < 0))) {
-    throw new Error(kind === 'handover' ? 'Cần cột thời gian gửi Form hoặc thời gian thao tác.' : 'File cần mã phiên, trạm, trạng thái, SOC và giờ bắt đầu/kết thúc.');
-  }
-  return matrix.slice(headers + 1).filter(row => row.some(cell => String(cell ?? '').trim())).map(row => ({
-    plate: row[plate], startedAt: row[start], station: row[station], sessionId: row[session], status: row[status], soc: row[soc], finishedAt: row[end],
-  }));
-}
 
 function authorizedReader(request: Request) {
   const secret = process.env.STATION_READER_TOKEN;
@@ -89,7 +71,7 @@ export async function POST(request: Request) {
         const range = XLSX.utils.decode_range(sheet['!ref'] ?? 'A1');
         if (range.e.r - range.s.r > 60000 || range.e.c - range.s.c > 80) throw new Error('File quá lớn. Hãy xuất phạm vi dữ liệu của một ca.');
         const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '', raw: false, dateNF: 'dd/mm/yyyy hh:mm:ss' });
-        incoming = excelRows(matrix, kind);
+        incoming = readSignalRows(matrix, kind);
       } catch (error) { return message(error instanceof Error ? error.message : 'Không đọc được file.', 400); }
     }
     if (kind === 'charging' && (!observedAt || Date.parse(observedAt) > Date.now() + 60000 || !inOperatingNight(observedAt, serviceDate))) {

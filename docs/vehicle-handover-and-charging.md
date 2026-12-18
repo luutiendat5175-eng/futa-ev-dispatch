@@ -15,7 +15,7 @@ Chạy lần lượt `202612170001_vehicle_readiness_and_charging.sql`, `2026121
 
 Xuất file từ **Lịch Sử Sạc Xe** trên FUTA EV với khoảng ngày của ca. Bảng nhập cần **Mã phiên sạc**, **Biển số xe**, **Trạm sạc**, **Trạng thái**, **Thời gian bắt đầu**, **Thời gian kết thúc** và **SOC kết thúc** hoặc **SOC hiện tại**. Trong Bảng tài, chọn nguồn **Excel phiên sạc FUTA EV**, điền giờ lấy dữ liệu, đối chiếu rồi lưu. Có thể dùng máy khác xuất file khi máy đồng bộ gặp sự cố.
 
-App ghép biển số và trạm với Bảng tài. Nếu thấy xe đang ở trạm theo luồng điều phối và có dữ liệu đúng phiên, cột **Vị trí hiện tại** hiện % pin. Độ tươi dựa trên giờ lấy dữ liệu. Phiên đang sạc quá 6 phút sẽ hiện **Dữ liệu sạc cũ**. Nhập lại bản chụp cũ giữ nguyên mốc lấy dữ liệu. Phiên đã kết thúc hiện **Pin cuối phiên**. Số đo từ Excel không có giờ đo riêng nên giao diện ghi **Ghi nhận từ Excel** theo giờ lấy dữ liệu đã chọn.
+App ghép biển số và trạm với Bảng tài. Nếu xe đang ở trạm theo luồng điều phối và có dữ liệu đúng phiên, cột **Vị trí hiện tại** hiện % pin và ngày giờ lấy số liệu theo giờ Việt Nam. Phiên đang sạc quá 20 phút sẽ hiện **Dữ liệu sạc cũ**. Nhập lại bản chụp cũ giữ nguyên mốc lấy dữ liệu. Phiên đã kết thúc hiện **Pin cuối phiên**. Bảng tài cũng có mốc build và mã Git của phiên bản app. Migration `202612180002_refresh_roster_on_charging_updates.sql` dùng kênh Realtime sẵn có để Bảng tài tải lại sau khi cập nhật pin.
 
 ## Đồng bộ Google Sheet chỉ đọc
 
@@ -41,9 +41,14 @@ $$);
 ```
 Bảng tài nhận thông báo qua Supabase Realtime khi có thay đổi, rồi tải lại dữ liệu. Khi Realtime gián đoạn, tab đang mở tự làm mới khoảng 3 phút một lần. Đồng bộ đọc theo thứ tự dòng Form được thêm vào Sheet, đọc lại 3.500 dòng gần vị trí đã xử lý để bao phủ đêm vận hành. Giữ nguyên thứ tự phản hồi trong tab nguồn.
 
-## Kết nối máy đọc FUTA EV
+## Tự tải Excel từ FUTA EV
 
-Hiện app có điểm nhận dữ liệu của máy đồng bộ. Bộ đọc giao diện và lịch 3 phút cần được thiết lập trên máy nội bộ sau khi xác nhận quyền sử dụng định kỳ với hệ thống FUTA EV và thử cấu trúc bảng thực tế. Mỗi lần chạy gửi các xe/phiên vừa đọc, giữ mốc lấy dữ liệu lúc đọc thành công. Khi trang báo lỗi, hết phiên hoặc đọc thiếu trang, theo dõi lỗi trên máy nội bộ và dùng file nhập dự phòng nếu cần. Các xe vắng mặt trong lượt đọc giữ dữ liệu gần nhất đến khi có bản ghi mới.
+Máy Windows dùng hồ sơ Edge riêng tại `%LOCALAPPDATA%\FUTA-EV-Dispatch\charging-browser`. Công cụ dùng nút **Tải xuống** có sẵn trên trang **Lịch Sử Sạc Xe**, lấy ngày hiện tại và thêm ngày hôm trước khi ca qua nửa đêm. File chỉ nằm trong thư mục tải tạm của trình duyệt. Công cụ gửi các cột cần đối chiếu về app và bỏ qua các dòng ngoài đêm vận hành. Xe vắng mặt trong lượt đọc giữ số đo gần nhất.
+
+1. Chạy `npm ci` và dùng Node.js 22 trở lên trên máy chạy ca.
+2. Chạy `node scripts/sync-futa-charging.mjs --login`. Đăng nhập bằng tài khoản FUTA EV được phép xuất dữ liệu và đóng cửa sổ Edge khi đã thấy danh sách phiên sạc.
+3. Chạy `node scripts/sync-futa-charging.mjs --dry-run` để kiểm tra tải và đọc file trước khi gửi dữ liệu. Có thể truyền đường dẫn file Excel vào cùng lệnh để kiểm tra file đã tải.
+4. Đặt cùng một `STATION_READER_TOKEN` ở Vercel Production và `.env.futa-charging.local` trên máy đồng bộ. Khi Vercel đã áp dụng biến, chạy `node --env-file=.env.futa-charging.local scripts/sync-futa-charging.mjs` một lần và kiểm tra số xe khớp. Sau đó chạy `powershell -File scripts/register-futa-charging-job.ps1` để đặt lịch 10 phút. Task chạy trên tài khoản Windows đã đăng nhập. Nếu phiên FUTA EV hết hạn, đăng nhập lại bằng `--login`.
 
 Máy đồng bộ gửi `POST /api/v1/vehicle-signals` với khóa riêng trong header `x-station-reader-token`. Vercel đọc khóa qua biến `STATION_READER_TOKEN`. Dùng khóa này riêng cho luồng dữ liệu sạc. Ngày vận doanh trong yêu cầu phải khớp Bảng tài đêm đang theo dõi.
 

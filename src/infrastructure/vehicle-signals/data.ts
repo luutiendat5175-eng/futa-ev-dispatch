@@ -41,8 +41,7 @@ export async function loadVehicleSignals(planId: string, serviceDate: string) {
     // A reading from before this outbound trip reached the station must not follow the next trip.
     const currentCharge = charging && charging.station_id === stationId && arrivedStationAt
       && Date.parse(charging.observed_at) >= Date.parse(arrivedStationAt)
-      && Date.parse(charging.started_at) >= Date.parse(arrivedStationAt) - 15 * 60000
-      && (!report || Date.parse(charging.started_at) >= Date.parse(report.reported_at));
+      && Date.parse(charging.started_at) >= Date.parse(arrivedStationAt) - 15 * 60000;
     return {
       reportAt: report?.reported_at ?? null, depotDecision: relevantCheck?.decision ?? null, checkedAt: relevantCheck?.checked_at ?? null,
       readyAtDepot: Boolean(depotId && report && relevantCheck?.decision !== 'wrong_depot' && relevantCheck?.decision !== 'revoked'),
