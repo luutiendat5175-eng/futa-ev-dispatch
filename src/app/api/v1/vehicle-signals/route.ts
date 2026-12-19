@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
 import { z } from 'zod';
-import { inOperatingNight, plateKey, readSignalRows, sourceSoc, sourceTime, stationKey, textKey } from '@/domain/vehicle-signals/observations';
+import { inChargingShift, inOperatingNight, plateKey, readSignalRows, sourceSoc, sourceTime, stationKey, textKey } from '@/domain/vehicle-signals/observations';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 import { readSignalPages, signalSchemaMissing } from '@/infrastructure/vehicle-signals/data';
@@ -16,6 +16,7 @@ const checkSchema = z.object({
 const readerSchema = z.object({
   serviceDate: planDate,
   observedAt: z.string().datetime({ offset: true }),
+  preview: z.boolean().default(false),
   rows: z.array(z.object({
     plate: z.string().max(40), station: z.string().max(160), sessionId: z.string().max(120),
     status: z.string().max(40), soc: z.union([z.string().max(20), z.number(), z.null()]),
@@ -55,7 +56,7 @@ export async function POST(request: Request) {
     if (machine) {
       const result = readerSchema.safeParse(await request.json());
       if (!result.success) return message('Dữ liệu máy đồng bộ không đúng định dạng.', 400);
-      ({ rows: incoming, observedAt, serviceDate } = result.data);
+      ({ rows: incoming, observedAt, serviceDate, preview } = result.data);
       kind = 'charging';
     } else {
       const form = await request.formData(), file = form.get('file');
@@ -74,8 +75,8 @@ export async function POST(request: Request) {
         incoming = readSignalRows(matrix, kind);
       } catch (error) { return message(error instanceof Error ? error.message : 'Không đọc được file.', 400); }
     }
-    if (kind === 'charging' && (!observedAt || Date.parse(observedAt) > Date.now() + 60000 || !inOperatingNight(observedAt, serviceDate))) {
-      return message('Chọn giờ lấy dữ liệu thuộc đêm vận hành của bảng tài, không chọn giờ tương lai.', 400);
+    if (kind === 'charging' && (!observedAt || Date.parse(observedAt) > Date.now() + 60000 || !inChargingShift(observedAt, serviceDate))) {
+      return message('Giờ lấy dữ liệu phải từ 20:00 ngày Bảng tài đến trước 08:00 sáng hôm sau (giờ Việt Nam) và không được ở tương lai.', 400);
     }
     const plan = await db.from('daily_plans').select('id').eq('service_date', serviceDate).maybeSingle();
     if (plan.error) throw plan.error;
@@ -104,10 +105,11 @@ export async function POST(request: Request) {
       counts[type]++;
       if (issues.length < 12 && type !== 'outside' && type !== 'ignored') issues.push(`${plate || 'Dòng thiếu biển số'} · ${details}`);
     }
+    const inWindow = kind === 'charging' ? inChargingShift : inOperatingNight;
     for (const row of incoming) {
       const plate = plateKey(row.plate), started = sourceTime(row.startedAt);
       if (!started || !/^[A-Z0-9]{5,15}$/.test(plate)) { issue('invalid', /^[A-Z0-9]{5,15}$/.test(plate) ? plate : '', 'Kiểm tra biển số hoặc định dạng thời gian.'); continue; }
-      if (!inOperatingNight(started, serviceDate)) { counts.outside++; continue; }
+      if (!inWindow(started, serviceDate)) { counts.outside++; continue; }
       if (Date.parse(started) > Date.now() + 60000) { issue('invalid', plate, 'Thời gian ghi nhận nằm trong tương lai.'); continue; }
       const vehicles = byPlate.get(plate);
       if (!vehicles || vehicles.size !== 1) { issue('unmatched', plate, 'Biển số không khớp duy nhất trong Bảng tài.'); continue; }
@@ -136,7 +138,13 @@ export async function POST(request: Request) {
     }
     const rows = kind === 'handover' ? [...pending.values()] : [...charging.values()];
     if (preview || rows.length === 0) return NextResponse.json({ preview, matched: rows.length, saved: 0, issues, counts });
-    const result = await db.rpc('import_vehicle_signals', { p_plan: plan.data.id, p_kind: kind, p_rows: rows, p_actor: actor?.userId ?? null });
+    const parameters = { p_plan: plan.data.id, p_rows: rows, p_actor: actor?.userId ?? null };
+    const result = kind === 'charging'
+      ? await db.rpc('import_vehicle_charging_shift', parameters)
+      : await db.rpc('import_vehicle_signals', { ...parameters, p_kind: kind });
+    if (kind === 'charging' && result.error?.code === 'PGRST202') {
+      return message('Cần chạy migration 202612200001 để lưu dữ liệu ca sạc 20:00–08:00.', 503);
+    }
     if (result.error) throw result.error;
     return NextResponse.json({ matched: rows.length, saved: result.data, issues, counts });
   } catch (error) {

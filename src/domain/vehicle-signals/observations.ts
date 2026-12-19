@@ -27,6 +27,21 @@ export function inOperatingNight(value: string, serviceDate: string) {
   return time >= upper - 86400000 && time < upper;
 }
 
+/** The charging shift is named for its evening in Vietnam. */
+export function getChargingServiceDate(time: number): string | null {
+  if (!Number.isFinite(time)) return null;
+  const vietnamTime = new Date(time + 7 * 3_600_000);
+  const hour = vietnamTime.getUTCHours();
+  if (hour >= 20) return vietnamTime.toISOString().slice(0, 10);
+  if (hour >= 8) return null;
+  vietnamTime.setUTCDate(vietnamTime.getUTCDate() - 1);
+  return vietnamTime.toISOString().slice(0, 10);
+}
+
+export function inChargingShift(value: string, serviceDate: string) {
+  return getChargingServiceDate(Date.parse(value)) === serviceDate;
+}
+
 export function chargingLabel(state: 'charging' | 'finished', observedAt: string, now: number) {
   if (state === 'finished') return 'Pin cuối phiên';
   return now - Date.parse(observedAt) > 20 * 60000 ? 'Dữ liệu sạc cũ' : 'Đang sạc';

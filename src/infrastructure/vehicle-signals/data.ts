@@ -1,6 +1,6 @@
 import 'server-only';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
-import type { VehicleSignals } from '@/domain/vehicle-signals/observations';
+import { inChargingShift, type VehicleSignals } from '@/domain/vehicle-signals/observations';
 
 type QueryResult<T> = { data: T[] | null; error: { message: string; code?: string } | null };
 export async function readSignalPages<T>(load: (from: number, to: number) => PromiseLike<QueryResult<T>>) {
@@ -40,6 +40,7 @@ export async function loadVehicleSignals(planId: string, serviceDate: string) {
     const relevantCheck = check?.depot_id === depotId ? check : null;
     // A reading from before this outbound trip reached the station must not follow the next trip.
     const currentCharge = charging && charging.station_id === stationId && arrivedStationAt
+      && inChargingShift(charging.started_at, serviceDate) && inChargingShift(charging.observed_at, serviceDate)
       && Date.parse(charging.observed_at) >= Date.parse(arrivedStationAt)
       && Date.parse(charging.started_at) >= Date.parse(arrivedStationAt) - 15 * 60000;
     return {

@@ -46,7 +46,10 @@ export function VehicleSignalControls({ plan, reload }: { plan: SignalPlan; relo
     <p>Ngày vận doanh {plan.service_date}</p>
     <form onSubmit={event => void submit(event, false)}>
       <label>Nguồn dữ liệu <select value={kind} onChange={e => { setKind(e.target.value); setPreview(null); setNotice(''); }}><option value="handover">Google Sheet báo hết ca</option><option value="charging">Excel phiên sạc FUTA EV</option></select></label>
-      {kind === 'charging' && <label>Giờ lấy dữ liệu (giờ Việt Nam) <input type="datetime-local" step={1} max={localNow()} value={observedAt} required onChange={e => { setObservedAt(e.target.value); setPreview(null); }} /></label>}
+      {kind === 'charging' && <>
+        <p>Ca sạc từ 20:00 ngày Bảng tài đến trước 08:00 sáng hôm sau.</p>
+        <label>Giờ lấy dữ liệu (giờ Việt Nam) <input type="datetime-local" step={1} max={localNow()} value={observedAt} required onChange={e => { setObservedAt(e.target.value); setPreview(null); }} /></label>
+      </>}
       <input aria-label="File dữ liệu xe" type="file" accept=".xlsx,.xls,.csv" onChange={e => { setFile(e.target.files?.[0] ?? null); setPreview(null); setNotice(''); }} />
       <button type="submit" disabled={!file || busy}>Đối chiếu file</button>
       <button type="button" disabled={!preview?.matched || busy} onClick={event => void submit(event, true)}>Lưu xe khớp</button>
