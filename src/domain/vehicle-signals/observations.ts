@@ -59,7 +59,7 @@ export type VehicleSignals = {
   readyAtDepot: boolean;
   depotDecision: 'confirmed' | 'wrong_depot' | 'revoked' | null;
   checkedAt: string | null;
-  charging: { state: 'charging' | 'finished'; soc: number | null; observedAt: string; source: string } | null;
+  charging: { state: 'charging' | 'finished'; soc: number | null; observedAt: string; source: string; stationName?: string } | null;
 };
 
 export function readSignalRows(matrix: unknown[][], kind: string) {

@@ -21,11 +21,11 @@ export async function loadVehicleSignals(planId: string, serviceDate: string) {
   const db = createServiceRoleClient();
   type Report = { vehicle_id: string; reported_at: string };
   type Check = Report & { depot_id: string; checked_at: string; decision: VehicleSignals['depotDecision'] };
-  type Charging = { vehicle_id: string; state: 'charging' | 'finished'; soc: number | null; observed_at: string; source: string; started_at: string };
+  type Charging = { vehicle_id: string; state: 'charging' | 'finished'; soc: number | null; observed_at: string; source: string; started_at: string; charging_stations: { name: string } | null };
   const [reports, checks, charge, feed] = await Promise.all([
     readSignalPages<Report>((a,b) => db.from('vehicle_shift_reports').select('vehicle_id,reported_at').eq('daily_plan_id', planId).order('vehicle_id').range(a,b)),
     readSignalPages<Check>((a,b) => db.from('vehicle_depot_checks').select('vehicle_id,depot_id,reported_at,checked_at,decision').eq('daily_plan_id', planId).order('checked_at', {ascending:false}).order('id', {ascending:false}).range(a,b)),
-    readSignalPages<Charging>((a,b) => db.from('vehicle_charging_observations').select('vehicle_id,state,soc,observed_at,source,started_at').eq('daily_plan_id', planId).order('vehicle_id').range(a,b)),
+    readSignalPages<Charging>((a,b) => db.from('vehicle_charging_observations').select('vehicle_id,state,soc,observed_at,source,started_at,charging_stations(name)').eq('daily_plan_id', planId).order('vehicle_id').range(a,b)),
     db.from('vehicle_shift_sheet_progress').select('service_date').eq('service_date', serviceDate).limit(1).maybeSingle(),
   ]);
   if (feed.error && !signalSchemaMissing(feed.error)) throw feed.error;
@@ -43,7 +43,7 @@ export async function loadVehicleSignals(planId: string, serviceDate: string) {
     return {
       reportAt: report?.reported_at ?? null, depotDecision: relevantCheck?.decision ?? null, checkedAt: relevantCheck?.checked_at ?? null,
       readyAtDepot: Boolean(depotId && report && relevantCheck?.decision !== 'wrong_depot' && relevantCheck?.decision !== 'revoked'),
-      charging: currentCharge ? { state: charging.state, soc: charging.soc, observedAt: charging.observed_at, source: charging.source } : null,
+      charging: currentCharge ? { state: charging.state, soc: charging.soc, observedAt: charging.observed_at, source: charging.source, stationName: charging.charging_stations?.name } : null,
     };
   };
   return { handoverFeedActive, signalFor };

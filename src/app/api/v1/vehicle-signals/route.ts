@@ -6,6 +6,7 @@ import { inChargingShift, inOperatingNight, plateKey, readSignalRows, sourceSoc,
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 import { readSignalPages, signalSchemaMissing } from '@/infrastructure/vehicle-signals/data';
+import { saveOtherStationObservations, type ChargingObservation } from '@/infrastructure/vehicle-signals/saveStationReaderObservations';
 import { readWorkbookForImport } from '@/shared/spreadsheets/readWorkbook';
 
 const message = (text: string, status: number) => NextResponse.json({ error: { message: text } }, { status });
@@ -25,6 +26,7 @@ const readerSchema = z.object({
 });
 type Incoming = { plate: unknown; startedAt: unknown; station?: unknown; sessionId?: unknown; status?: unknown; soc?: unknown; finishedAt?: unknown };
 type TaskMatch = { vehicle_id: string; to_station_id: string; vehicles: { license_plate: string }; charging_stations: { name: string; code: string } };
+type Station = { id: string; name: string; code: string };
 
 function authorizedReader(request: Request) {
   const secret = process.env.STATION_READER_TOKEN;
@@ -89,7 +91,18 @@ export async function POST(request: Request) {
       if (!assignments.data?.length) return message('Bạn chưa được phân công trạm để nhập dữ liệu xe.',403);
       selection = selection.in('to_station_id', assignments.data.map((row: {charging_station_id:string}) => row.charging_station_id));
     }
-    const tasks = await readSignalPages<TaskMatch>((from, to) => selection.range(from,to));
+    const [tasks, stations] = await Promise.all([
+      readSignalPages<TaskMatch>((from, to) => selection.range(from,to)),
+      machine ? readSignalPages<Station>((from, to) => db.from('charging_stations').select('id,name,code').order('id').range(from, to)) : Promise.resolve([]),
+    ]);
+    const stationIdsByName = new Map<string, Set<string>>();
+    for (const { id, name, code } of stations) {
+      for (const key of [stationKey(name), stationKey(code)].filter(Boolean)) {
+        const ids = stationIdsByName.get(key) ?? new Set<string>();
+        ids.add(id);
+        stationIdsByName.set(key, ids);
+      }
+    }
     const byPlate = new Map<string, Map<string, TaskMatch[]>>();
     for (const task of tasks) {
       const key = plateKey(task.vehicles.license_plate);
@@ -98,7 +111,7 @@ export async function POST(request: Request) {
       entries.push(task); vehicles.set(task.vehicle_id, entries); byPlate.set(key, vehicles);
     }
     const pending = new Map<string, { vehicle_id: string; reported_at: string }>();
-    const charging = new Map<string, { vehicle_id: string; station_id: string; session_id: string; state: string; soc: number | null; started_at: string; finished_at: string | null; observed_at: string }>();
+    const charging = new Map<string, ChargingObservation & { otherStation: boolean }>();
     const issues: string[] = [];
     const counts = { outside: 0, unmatched: 0, invalid: 0, ignored: 0 };
     function issue(type: keyof typeof counts, plate: string, details: string) {
@@ -124,29 +137,36 @@ export async function POST(request: Request) {
       const state = ['dang sac','charging'].includes(status) ? 'charging' : ['da ket thuc','finished','completed'].includes(status) ? 'finished' : null;
       if (!state) { counts.ignored++; continue; }
       const station = stationKey(row.station);
-      const matches = new Set(vehicleTasks.filter(task => station && [task.charging_stations.name, task.charging_stations.code].map(stationKey).includes(station)).map(task => task.to_station_id));
-      if (matches.size !== 1) { issue('unmatched', plate, 'Trạm sạc thực tế không khớp duy nhất với kế hoạch.'); continue; }
+      const plannedStations = new Set(vehicleTasks.filter(task => station && [task.charging_stations.name, task.charging_stations.code].map(stationKey).includes(station)).map(task => task.to_station_id));
+      const otherStation = machine && plannedStations.size === 0;
+      const matches = otherStation ? stationIdsByName.get(station) : plannedStations;
+      if (matches?.size !== 1) { issue('unmatched', plate, 'Không xác định được trạm sạc thực tế.'); continue; }
       const soc = sourceSoc(row.soc), end = sourceTime(row.finishedAt), session = String(row.sessionId ?? '').trim();
       if (!session || session.length > 120 || soc === undefined || (state === 'finished' && (!end || end < started)) || (end ?? started) > observedAt!) {
         issue('invalid', plate, 'Kiểm tra mã phiên, SOC hoặc giờ lấy dữ liệu.'); continue;
       }
       const previous = charging.get(id);
       if (!previous || started > previous.started_at || (started === previous.started_at && state === 'finished')) {
-        charging.set(id, { vehicle_id: id, station_id: [...matches][0], session_id: session, state, soc,
+        charging.set(id, { vehicle_id: id, station_id: [...matches][0], session_id: session, state, soc, otherStation,
           started_at: started, finished_at: state === 'finished' ? end : null, observed_at: observedAt! });
       }
     }
     const rows = kind === 'handover' ? [...pending.values()] : [...charging.values()];
     if (preview || rows.length === 0) return NextResponse.json({ preview, matched: rows.length, saved: 0, issues, counts });
-    const parameters = { p_plan: plan.data.id, p_rows: rows, p_actor: actor?.userId ?? null };
-    const result = kind === 'charging'
-      ? await db.rpc('import_vehicle_charging_shift', parameters)
-      : await db.rpc('import_vehicle_signals', { ...parameters, p_kind: kind });
+    const parameters = { p_plan: plan.data.id, p_actor: actor?.userId ?? null };
+    const actualStationReadings: ChargingObservation[] = [], plannedStationReadings: ChargingObservation[] = [];
+    for (const { otherStation, ...reading } of charging.values()) {
+      (otherStation ? actualStationReadings : plannedStationReadings).push(reading);
+    }
+    const result = kind === 'handover'
+      ? await db.rpc('import_vehicle_signals', { ...parameters, p_kind: kind, p_rows: rows })
+      : await db.rpc('import_vehicle_charging_shift', { ...parameters, p_rows: plannedStationReadings });
     if (kind === 'charging' && result.error?.code === 'PGRST202') {
       return message('Cần chạy migration 202612200001 để lưu dữ liệu ca sạc 20:00–08:00.', 503);
     }
     if (result.error) throw result.error;
-    return NextResponse.json({ matched: rows.length, saved: result.data, issues, counts });
+    const saved = (result.data ?? 0) + await saveOtherStationObservations(db, plan.data.id, actualStationReadings);
+    return NextResponse.json({ matched: rows.length, saved, issues, counts });
   } catch (error) {
     if (error instanceof UnauthenticatedError) return message('Vui lòng đăng nhập lại.', 401);
     if (signalSchemaMissing(error) || (error as {code?: string})?.code === 'PGRST202') return message('Cần chạy migration 202612170001 trước khi đồng bộ.', 503);

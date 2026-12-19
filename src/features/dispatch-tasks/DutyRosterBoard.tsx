@@ -128,6 +128,7 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
     return <>
       {charging ? <>
         <b>{chargingLabel(charging.state, charging.observedAt, now)} · {charging.soc === null ? 'Chưa có % pin' : `${charging.soc}%`}</b>
+        {charging.stationName && charging.stationName !== row.chargingStation && <small className={styles.signalNote}>{charging.stationName} (FUTA EV)</small>}
         <small className={styles.signalNote}>Cập nhật pin lúc <time dateTime={charging.observedAt}>{formatUpdatedAt.format(new Date(charging.observedAt))}</time></small>
         {row.location !== 'Trạm sạc' && <small className={styles.signalNote}>Task · {row.location}</small>}
       </> : row.location}
