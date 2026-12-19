@@ -122,18 +122,19 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
 
   function vehicleLocation(row: Row) {
     const signals = row.signals;
-    if (row.location === 'Trạm sạc' && signals?.charging) {
-      const { soc, state, observedAt, source } = signals.charging;
-      return <><b>{chargingLabel(state, observedAt, now)} · {soc === null ? 'Chưa có % pin' : `${soc}%`}</b><small className={styles.signalNote}>{source === 'excel' ? 'Lấy từ Excel lúc' : 'Cập nhật pin lúc'} <time dateTime={observedAt}>{formatUpdatedAt.format(new Date(observedAt))}</time></small></>;
-    }
-    if (row.location !== 'Chưa nhận' || !signals?.reportAt || !row.taskId || !row.depotId || (role !== 'admin' && role !== 'dieu_phoi')) return row.location;
-    const decision = signals.depotDecision;
+    const charging = signals?.charging;
+    const canCheckDepot = row.location === 'Chưa nhận' && signals?.reportAt && row.taskId && row.depotId && (role === 'admin' || role === 'dieu_phoi');
+    const decision = signals?.depotDecision;
     return <>
-      {row.location}
-      <div className={styles.signalActions}>
+      {charging ? <>
+        <b>{chargingLabel(charging.state, charging.observedAt, now)} · {charging.soc === null ? 'Chưa có % pin' : `${charging.soc}%`}</b>
+        <small className={styles.signalNote}>Cập nhật pin lúc <time dateTime={charging.observedAt}>{formatUpdatedAt.format(new Date(charging.observedAt))}</time></small>
+        {row.location !== 'Trạm sạc' && <small className={styles.signalNote}>Task · {row.location}</small>}
+      </> : row.location}
+      {canCheckDepot && <div className={styles.signalActions}>
         {(decision === 'wrong_depot' || decision === 'revoked') && <button disabled={checking !== null} onClick={() => void checkDepot(row, 'confirmed')}>Gỡ đánh dấu</button>}
         {decision !== 'wrong_depot' && <button disabled={checking !== null} onClick={() => void checkDepot(row, 'wrong_depot')}>Báo sai bãi</button>}
-      </div>
+      </div>}
     </>;
   }
 

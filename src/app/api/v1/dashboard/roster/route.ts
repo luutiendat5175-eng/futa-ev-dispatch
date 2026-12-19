@@ -70,7 +70,7 @@ export async function GET() {
           : status === 'giao_tram_sac' || status === 'doi_sac' ? 'Trạm sạc'
             : 'Chưa nhận';
     end.rows.push({ depotId: endInfo.overnight_depot_id, depotName: endInfo.depots?.name ?? "Bãi chưa xác định", scheduleId: row.id, sequence: row.roster_sequence, departureAt: row.earliest_departure_at, licensePlate: row.vehicles?.license_plate ?? '—', priority: priority.get(row.id), chargingStation: endInfo.charging_stations?.name ?? '—', location,
-      taskId: task?.id, signals: signalFor(row.vehicle_id, endInfo.overnight_depot_id, endInfo.charging_station_id, location === 'Trạm sạc' ? task?.updated_at : null) });
+      taskId: task?.id, signals: signalFor(row.vehicle_id, endInfo.overnight_depot_id) });
   }
   const routeNumber = (code: string) => Number(code.replace(/\D/g, '')) || Number.MAX_SAFE_INTEGER;
   return NextResponse.json({ plan, handoverFeedActive, routes: [...groups.values()].sort((a, b) => routeNumber(a.routeCode) - routeNumber(b.routeCode) || a.routeCode.localeCompare(b.routeCode)).map((route) => ({ ...route, ends: [...route.ends.values()].map((end) => {
