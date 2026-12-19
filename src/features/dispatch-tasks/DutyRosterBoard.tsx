@@ -6,7 +6,7 @@ import { createClient } from '@/infrastructure/supabase/client';
 import { DepotMultiFilter } from './DepotMultiFilter';
 import { rosterDepotOptions } from './rosterDepotOptions';
 import { VehicleSignalControls, updateVehicleSignal, type SignalPlan } from './VehicleSignalControls';
-import { chargingLabel, type VehicleSignals } from '@/domain/vehicle-signals/observations';
+import type { VehicleSignals } from '@/domain/vehicle-signals/observations';
 import styles from './DutyRosterBoard.module.css';
 
 type Row = {
@@ -55,11 +55,11 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [plan, setPlan] = useState<SignalPlan | null>(null);
+  const [chargingSyncedAt, setChargingSyncedAt] = useState<string | null>(null);
   const [handoverFeedActive, setHandoverFeedActive] = useState(false);
   const [revision, setRevision] = useState(0);
   const [checking, setChecking] = useState<string | null>(null);
   const [signalError, setSignalError] = useState('');
-  const [now, setNow] = useState(() => Date.now());
   const reload = () => setRevision(value => value + 1);
 
   useEffect(() => {
@@ -77,6 +77,7 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
         if (!rosterResponse.ok) throw new Error(roster.error?.message ?? 'Không tải được Bảng tài.');
         setRoutes(roster.routes ?? []);
         setPlan(roster.plan ?? null);
+        setChargingSyncedAt(roster.chargingSyncedAt ?? null);
         setHandoverFeedActive(roster.handoverFeedActive === true);
         if (actorResponse.ok) {
           const actor = await actorResponse.json();
@@ -91,11 +92,10 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
       }
     };
     void load();
-    const onVisible = () => { if (!document.hidden) { setNow(Date.now()); void load(); } };
+    const onVisible = () => { if (!document.hidden) void load(); };
     const timer = window.setInterval(onVisible, 180000 + Math.random() * 10000);
-    const ageTimer = window.setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 30000);
     document.addEventListener('visibilitychange', onVisible);
-    return () => { active = false; window.clearInterval(timer); window.clearInterval(ageTimer); document.removeEventListener('visibilitychange', onVisible); };
+    return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
   }, [revision]);
 
   const activePlanId = plan?.id;
@@ -122,16 +122,11 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
 
   function vehicleLocation(row: Row) {
     const signals = row.signals;
-    const charging = signals?.charging;
+    const soc = signals?.charging?.soc;
     const canCheckDepot = row.location === 'Chưa nhận' && signals?.reportAt && row.taskId && row.depotId && (role === 'admin' || role === 'dieu_phoi');
     const decision = signals?.depotDecision;
     return <>
-      {charging ? <>
-        <b>{chargingLabel(charging.state, charging.observedAt, now)} · {charging.soc === null ? 'Chưa có % pin' : `${charging.soc}%`}</b>
-        {charging.stationName && charging.stationName !== row.chargingStation && <small className={styles.signalNote}>{charging.stationName} (FUTA EV)</small>}
-        <small className={styles.signalNote}>Cập nhật pin lúc <time dateTime={charging.observedAt}>{formatUpdatedAt.format(new Date(charging.observedAt))}</time></small>
-        {row.location !== 'Trạm sạc' && <small className={styles.signalNote}>Task · {row.location}</small>}
-      </> : row.location}
+      {soc == null ? row.location : <b>{soc}%</b>}
       {canCheckDepot && <div className={styles.signalActions}>
         {(decision === 'wrong_depot' || decision === 'revoked') && <button disabled={checking !== null} onClick={() => void checkDepot(row, 'confirmed')}>Gỡ đánh dấu</button>}
         {decision !== 'wrong_depot' && <button disabled={checking !== null} onClick={() => void checkDepot(row, 'wrong_depot')}>Báo sai bãi</button>}
@@ -177,7 +172,7 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
   return <section className="roster-panel">
     <div className="roster-heading">
       <h2>{view === 'balance' ? 'Cân đối xe theo vị trí' : 'Xem theo bảng tài'}</h2>
-      {view === 'roster' && buildAt && <small className={styles.signalNote}>Bản cập nhật <time dateTime={buildAt}>{formatUpdatedAt.format(new Date(buildAt))}</time>{buildVersion && ` · ${buildVersion}`}</small>}
+      {view === 'roster' && chargingSyncedAt && <small className={styles.signalNote}>Đồng bộ pin FUTA EV lúc <time dateTime={chargingSyncedAt}>{formatUpdatedAt.format(new Date(chargingSyncedAt))}</time></small>}
       <p>{view === 'balance' ? 'Theo trạng thái, trạm sạc và bãi đỗ gốc. Mở từng thẻ để xem BSX, tuyến và đầu bến.' : handoverFeedActive ? 'Xe chưa nhận: vàng nếu đã báo hết ca, xám nếu chưa báo · Xanh lá: đã sạc · Xanh dương: đang về sạc · Cam: đang trả xe.' : 'Vàng: chưa nhận · Xanh lá: đã sạc · Xanh dương: đang về sạc · Cam: đang trả xe.'}</p>
       {role === 'admin' && <div className="roster-filters">
         <label>Tuyến<select value={routeFilter} onChange={(event) => setRouteFilter(event.target.value)}><option value="">Tất cả tuyến</option>{routes.map((route) => <option key={route.routeCode} value={route.routeCode}>Tuyến {route.routeCode}</option>)}</select></label>
@@ -212,5 +207,6 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
       {filtered.map((route) => <section className={`route-table ${styles.routeTable}`} key={route.routeCode}><h3>Tuyến {route.routeCode}</h3>{route.ends.map((end, endIndex) => <div key={`${end.name}-${endIndex}`}><h4>{end.name}</h4><table><thead><tr><th>STT</th><th>Giờ XB</th><th>BSX</th><th>Ưu tiên</th><th>Trạm sạc</th><th>Vị trí hiện tại</th></tr></thead><tbody>{end.rows.map((row, index) => <tr key={row.scheduleId} className={rosterRowClass(row, handoverFeedActive)}><td>{row.sequence ?? index + 1}</td><td>{formatTime(row.departureAt)}</td><td>{row.licensePlate}</td><td>Ưu tiên {row.priority}</td><td>{row.chargingStation}</td><td className={styles.signalCell}>{vehicleLocation(row)}</td></tr>)}</tbody></table></div>)}</section>)}
       {!filtered.length && <p>Không có xe phù hợp với bộ lọc.</p>}
     </div>)}
+    {view === 'roster' && buildAt && <small className={styles.signalNote}>Bản cập nhật <time dateTime={buildAt}>{formatUpdatedAt.format(new Date(buildAt))}</time>{buildVersion && ` · ${buildVersion}`}</small>}
   </section>;
 }

@@ -54,6 +54,7 @@ export async function GET() {
   for (const row of allSchedules) { const stationId = row.plan_route_ends?.charging_station_id; if (stationId) byStation.set(stationId, [...(byStation.get(stationId) ?? []), row]); }
   for (const rows of byStation.values()) rows.sort((a, b) => a.lct_at.localeCompare(b.lct_at)).forEach((row, index) => priority.set(row.id, index + 1));
   const groups = new Map<string, { routeCode: string; routeName: string; ends: Map<string, { name: string; rows: unknown[] }> }>();
+  let chargingSyncedAt: string | null = null;
 
   for (const row of visible) {
     if (!row.plan_route_ends) continue;
@@ -69,11 +70,15 @@ export async function GET() {
         : status === 'nhan_tram_sac' ? 'Đang trả xe'
           : status === 'giao_tram_sac' || status === 'doi_sac' ? 'Trạm sạc'
             : 'Chưa nhận';
+    const signals = signalFor(row.vehicle_id, endInfo.overnight_depot_id);
+    const charging = signals?.charging;
+    if (charging?.source === 'station_reader' && charging.soc !== null
+      && (!chargingSyncedAt || Date.parse(charging.observedAt) > Date.parse(chargingSyncedAt))) chargingSyncedAt = charging.observedAt;
     end.rows.push({ depotId: endInfo.overnight_depot_id, depotName: endInfo.depots?.name ?? "Bãi chưa xác định", scheduleId: row.id, sequence: row.roster_sequence, departureAt: row.earliest_departure_at, licensePlate: row.vehicles?.license_plate ?? '—', priority: priority.get(row.id), chargingStation: endInfo.charging_stations?.name ?? '—', location,
-      taskId: task?.id, signals: signalFor(row.vehicle_id, endInfo.overnight_depot_id) });
+      taskId: task?.id, signals });
   }
   const routeNumber = (code: string) => Number(code.replace(/\D/g, '')) || Number.MAX_SAFE_INTEGER;
-  return NextResponse.json({ plan, handoverFeedActive, routes: [...groups.values()].sort((a, b) => routeNumber(a.routeCode) - routeNumber(b.routeCode) || a.routeCode.localeCompare(b.routeCode)).map((route) => ({ ...route, ends: [...route.ends.values()].map((end) => {
+  return NextResponse.json({ plan, handoverFeedActive, chargingSyncedAt, routes: [...groups.values()].sort((a, b) => routeNumber(a.routeCode) - routeNumber(b.routeCode) || a.routeCode.localeCompare(b.routeCode)).map((route) => ({ ...route, ends: [...route.ends.values()].map((end) => {
     const rows = (end.rows as { sequence: number | null; departureAt: string }[]).sort((a, b) => (a.sequence ?? Number.MAX_SAFE_INTEGER) - (b.sequence ?? Number.MAX_SAFE_INTEGER) || a.departureAt.localeCompare(b.departureAt));
     return { ...end, rows: rows.map((row, index) => ({ ...row, sequence: index + 1 })) };
   }) })) });
