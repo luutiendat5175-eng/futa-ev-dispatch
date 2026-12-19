@@ -1,5 +1,11 @@
 "use client";
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
+import {
+  MAX_ROSTER_FILES,
+  MAX_ROSTER_PAYLOAD_BYTES,
+  prepareDutyRosterFile,
+  type BatchDutyRosterFile,
+} from "@/domain/schedule/batchDutyRoster";
 import { authFetch } from "@/infrastructure/auth/authFetch";
 type Pending = { licensePlate: string; vehicleTypeCode: string };
 type ResultFile = {
@@ -22,26 +28,50 @@ export function BatchDutyRosterUpload() {
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
     [error, setError] = useState(false);
+  const preparedFiles = useRef(new WeakMap<File, BatchDutyRosterFile>());
   const send = async (mode: "preview" | "commit") => {
-    if (!files.length) return;
+    if (!files.length || busy || (mode === "commit" && !ready)) return;
     setBusy(true);
+    setReady(false);
     setError(false);
     setMessage(
       mode === "preview"
         ? "Đang đọc và đối soát toàn bộ bảng tài…"
         : "Đang ghi toàn bộ phiên import…",
     );
-    const body = new FormData();
-    files.forEach((file) => body.append("files", file));
-    body.set("serviceDate", date);
-    body.set("mode", mode);
-    if (pending.length) body.set("newVehicles", JSON.stringify(pending));
     try {
+      const parsed = [];
+      for (const file of files) {
+        let prepared = preparedFiles.current.get(file);
+        if (!prepared) {
+          setMessage(`Đang đọc file ${parsed.length + 1}/${files.length}…`);
+          const { parseDutyRosterSheet } = await import("@/domain/schedule/parseDutyRosterSheet");
+          let workbook;
+          try {
+            workbook = parseDutyRosterSheet(new Uint8Array(await file.arrayBuffer()), file.name);
+          } catch {
+            throw new Error(`Không đọc được file ${file.name}. Hãy kiểm tra lại file Excel.`);
+          }
+          prepared = prepareDutyRosterFile(file.name, workbook);
+          preparedFiles.current.set(file, prepared);
+        }
+        parsed.push(prepared);
+      }
+      const body = JSON.stringify({ mode, serviceDate: date, files: parsed, newVehicles: pending });
+      if (new Blob([body]).size > MAX_ROSTER_PAYLOAD_BYTES) {
+        throw new Error("Dữ liệu bảng tài quá lớn. Hãy giảm số file trong phiên import này.");
+      }
+      setMessage(mode === "preview" ? "Đang đối soát toàn bộ bảng tài…" : "Đang ghi toàn bộ phiên import…");
       const response = await authFetch("/api/v1/import/duty-roster/batch", {
-          method: "POST",
-          body,
-        }),
-        data = await response.json();
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      });
+      if (response.status === 413) {
+        throw new Error("Dữ liệu bảng tài vượt giới hạn tải lên. Hãy giảm số file rồi đối soát lại.");
+      }
+      const data = await response.json().catch(() => null);
+      if (!data) throw new Error(`Máy chủ không trả kết quả import (HTTP ${response.status}). Hãy thử lại.`);
       setResults(data.files ?? []);
       if (data.needsVehicleConfirmation) {
         setPending(
@@ -73,13 +103,23 @@ export function BatchDutyRosterUpload() {
       setBusy(false);
     }
   };
-  const choose = (selected: FileList | null) => {
-    if (!selected) return;
-    setFiles(Array.from(selected));
+  const clearPreview = () => {
     setPending([]);
     setResults([]);
     setReady(false);
     setMessage("");
+    setError(false);
+  };
+  const choose = (selected: FileList | null) => {
+    if (!selected) return;
+    clearPreview();
+    if (selected.length > MAX_ROSTER_FILES) {
+      setFiles([]);
+      setError(true);
+      setMessage(`Mỗi phiên hỗ trợ tối đa ${MAX_ROSTER_FILES} bảng tài.`);
+      return;
+    }
+    setFiles(Array.from(selected));
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -112,8 +152,9 @@ export function BatchDutyRosterUpload() {
             value={date}
             onChange={(e) => {
               setDate(e.target.value);
-              setReady(false);
+              clearPreview();
             }}
+            disabled={busy}
             required
           />
         </label>
@@ -121,7 +162,11 @@ export function BatchDutyRosterUpload() {
           type="file"
           accept=".xlsx,.xls"
           multiple
-          onChange={(e) => choose(e.target.files)}
+          disabled={busy}
+          onChange={(e) => {
+            choose(e.currentTarget.files);
+            e.currentTarget.value = "";
+          }}
         />
         <button className="import-submit" disabled={!files.length || busy}>
           {busy ? "Đang xử lý…" : "Kiểm tra và đối soát"}
@@ -138,7 +183,7 @@ export function BatchDutyRosterUpload() {
                 disabled={busy}
                 onClick={() => {
                   setFiles((old) => old.filter((_, i) => i !== index));
-                  setReady(false);
+                  clearPreview();
                 }}
               >
                 ×
@@ -155,6 +200,7 @@ export function BatchDutyRosterUpload() {
               <b>{item.licensePlate}</b>
               <select
                 value={item.vehicleTypeCode}
+                disabled={busy}
                 onChange={(e) => {
                   setPending((old) =>
                     old.map((x, i) =>
