@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { authFetch } from '@/infrastructure/auth/authFetch';
 import { createClient } from '@/infrastructure/supabase/client';
 import { DepotMultiFilter } from './DepotMultiFilter';
+import { RosterMultiFilter } from './RosterMultiFilter';
 import { rosterDepotOptions } from './rosterDepotOptions';
 import { VehicleSignalControls, updateVehicleSignal, type SignalPlan } from './VehicleSignalControls';
 import type { VehicleSignals } from '@/domain/vehicle-signals/observations';
@@ -27,7 +28,8 @@ type Route = { routeCode: string; routeName: string; ends: End[] };
 type DetailRow = Row & { routeCode: string; routeEndName: string };
 type BalanceGroup = { key: string; location: string; depotName: string; rows: DetailRow[] };
 
-const locations = ['Trạm sạc', 'Đang về sạc', 'Đang trả xe', 'Đã sạc', 'Chưa nhận'] as const;
+const locations = ['Trạm sạc', 'Đang về sạc', 'Đang trả xe', 'Đã trả xe', 'Chưa nhận'] as const;
+const locationOptions = locations.map((location) => ({ id: location, name: location }));
 const formatTime = (value: string) => new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit',
 }).format(new Date(value));
@@ -36,7 +38,8 @@ const formatUpdatedAt = new Intl.DateTimeFormat('vi-VN', {
 });
 const buildAt = process.env.NEXT_PUBLIC_DISPATCH_BUILD_AT;
 const buildVersion = process.env.NEXT_PUBLIC_DISPATCH_BUILD_VERSION;
-const locationClass = (location: string) => location === 'Đã sạc' ? 'roster-charged' : location === 'Chưa nhận' ? 'roster-waiting' : location === 'Đang về sạc' ? 'roster-outbound' : location === 'Đang trả xe' ? 'roster-returning' : '';
+const returned = (location: string) => location === 'Đã trả xe' || location === 'Đã sạc';
+const locationClass = (location: string) => returned(location) ? 'roster-charged' : location === 'Chưa nhận' ? 'roster-waiting' : location === 'Đang về sạc' ? 'roster-outbound' : location === 'Đang trả xe' ? 'roster-returning' : '';
 function rosterRowClass(row: Row, handoverFeedActive: boolean) {
   if (row.location === 'Chưa nhận' && handoverFeedActive && row.signals) {
     return row.signals.reportAt ? styles.reportedShift : styles.awaitingShiftReport;
@@ -48,9 +51,9 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
   const [depotFilter, setDepotFilter] = useState<string[]>([]);
   const [routes, setRoutes] = useState<Route[]>([]);
   const [role, setRole] = useState('');
-  const [routeFilter, setRouteFilter] = useState('');
-  const [stationFilter, setStationFilter] = useState('');
-  const [locationFilter, setLocationFilter] = useState('');
+  const [routeFilter, setRouteFilter] = useState<string[]>([]);
+  const [stationFilter, setStationFilter] = useState<string[]>([]);
+  const [locationFilter, setLocationFilter] = useState<string[]>([]);
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -126,7 +129,7 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
     const canCheckDepot = row.location === 'Chưa nhận' && signals?.reportAt && row.taskId && row.depotId && (role === 'admin' || role === 'dieu_phoi');
     const decision = signals?.depotDecision;
     return <>
-      {soc == null ? row.location : <b>{soc}%</b>}
+      {soc == null || returned(row.location) || row.location === 'Đang trả xe' ? row.location : <b>{soc}%</b>}
       {canCheckDepot && <div className={styles.signalActions}>
         {(decision === 'wrong_depot' || decision === 'revoked') && <button disabled={checking !== null} onClick={() => void checkDepot(row, 'confirmed')}>Gỡ đánh dấu</button>}
         {decision !== 'wrong_depot' && <button disabled={checking !== null} onClick={() => void checkDepot(row, 'wrong_depot')}>Báo sai bãi</button>}
@@ -134,28 +137,34 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
     </>;
   }
 
-  const stations = useMemo(() => [...new Set(routes.flatMap((route) => route.ends.flatMap((end) => end.rows.map((row) => row.chargingStation))).filter(Boolean))].sort(), [routes]);
-  const depots = useMemo(() => rosterDepotOptions(routes.flatMap((route) => route.ends.flatMap((end) => end.rows)), stationFilter), [routes, stationFilter]);
+  const stations = useMemo(() => [...new Set(routes.flatMap((route) => route.ends.flatMap((end) => end.rows.map((row) => row.chargingStation))).filter(Boolean))].sort().map((name) => ({ id: name, name })), [routes]);
+  const depots = useMemo(() => {
+    const rows = routes.filter((route) => !routeFilter.length || routeFilter.includes(route.routeCode)).flatMap((route) => route.ends.flatMap((end) => end.rows));
+    const selectedRows = routes.flatMap((route) => route.ends.flatMap((end) => end.rows)).filter((row) => row.depotId && depotFilter.includes(row.depotId));
+    const options = rosterDepotOptions(rows, stationFilter);
+    const existing = new Set(options.map(({ id }) => id));
+    return [...options, ...rosterDepotOptions(selectedRows, []).filter(({ id }) => !existing.has(id))];
+  }, [routes, routeFilter, stationFilter, depotFilter]);
   const matchesBase = (row: Row, routeCode: string) =>
     (!depotFilter.length || (row.depotId !== null && depotFilter.includes(row.depotId))) &&
-    (!stationFilter || row.chargingStation === stationFilter) &&
+    (!stationFilter.length || stationFilter.includes(row.chargingStation)) &&
     (!query || `${row.licensePlate} ${routeCode} ${row.chargingStation} ${row.depotName}`.toLowerCase().includes(query.toLowerCase()));
 
   const scopedRows = useMemo<DetailRow[]>(() => routes.flatMap((route) =>
-    (!routeFilter || route.routeCode === routeFilter)
+    (!routeFilter.length || routeFilter.includes(route.routeCode))
       ? route.ends.flatMap((end) => end.rows.filter((row) => matchesBase(row, route.routeCode)).map((row) => ({ ...row, routeCode: route.routeCode, routeEndName: end.name })))
       : [],
   ), [routes, routeFilter, stationFilter, query, depotFilter]);
 
-  const detailRows = useMemo(() => scopedRows.filter((row) => !locationFilter || row.location === locationFilter), [scopedRows, locationFilter]);
+  const detailRows = useMemo(() => scopedRows.filter((row) => !locationFilter.length || locationFilter.includes(row.location)), [scopedRows, locationFilter]);
 
   const filtered = useMemo(() => routes
-    .filter((route) => !routeFilter || route.routeCode === routeFilter)
+    .filter((route) => !routeFilter.length || routeFilter.includes(route.routeCode))
     .map((route) => ({
       ...route,
-      ends: route.ends.map((end) => ({ ...end, rows: end.rows.filter((row) => matchesBase(row, route.routeCode)) })).filter((end) => end.rows.length),
+      ends: route.ends.map((end) => ({ ...end, rows: end.rows.filter((row) => matchesBase(row, route.routeCode) && (!locationFilter.length || locationFilter.includes(row.location))) })).filter((end) => end.rows.length),
     }))
-    .filter((route) => route.ends.length), [routes, routeFilter, stationFilter, query, depotFilter]);
+    .filter((route) => route.ends.length), [routes, routeFilter, stationFilter, query, depotFilter, locationFilter]);
 
   const statusCounts = useMemo(() => new Map(locations.map((location) => [location, scopedRows.filter((row) => row.location === location).length])), [scopedRows]);
   const balanceGroups = useMemo<BalanceGroup[]>(() => {
@@ -173,10 +182,11 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
     <div className="roster-heading">
       <h2>{view === 'balance' ? 'Cân đối xe theo vị trí' : 'Xem theo bảng tài'}</h2>
       {view === 'roster' && chargingSyncedAt && <small className={styles.signalNote}>Đồng bộ pin FUTA EV lúc <time dateTime={chargingSyncedAt}>{formatUpdatedAt.format(new Date(chargingSyncedAt))}</time></small>}
-      <p>{view === 'balance' ? 'Theo trạng thái, trạm sạc và bãi đỗ gốc. Mở từng thẻ để xem BSX, tuyến và đầu bến.' : handoverFeedActive ? 'Xe chưa nhận: vàng nếu đã báo hết ca, xám nếu chưa báo · Xanh lá: đã sạc · Xanh dương: đang về sạc · Cam: đang trả xe.' : 'Vàng: chưa nhận · Xanh lá: đã sạc · Xanh dương: đang về sạc · Cam: đang trả xe.'}</p>
-      {role === 'admin' && <div className="roster-filters">
-        <label>Tuyến<select value={routeFilter} onChange={(event) => setRouteFilter(event.target.value)}><option value="">Tất cả tuyến</option>{routes.map((route) => <option key={route.routeCode} value={route.routeCode}>Tuyến {route.routeCode}</option>)}</select></label>
-        <label>Trạm sạc<select value={stationFilter} onChange={(event) => { setStationFilter(event.target.value); setDepotFilter([]); setExpandedGroup(null); }}><option value="">Tất cả trạm</option>{stations.map((station) => <option key={station} value={station}>{station}</option>)}</select></label>
+      <p>{view === 'balance' ? 'Theo trạng thái, trạm sạc và bãi đỗ gốc. Mở từng thẻ để xem BSX, tuyến và đầu bến.' : handoverFeedActive ? 'Xe chưa nhận: vàng nếu đã báo hết ca, xám nếu chưa báo · Xanh lá: đã trả xe · Xanh dương: đang về sạc · Cam: đang trả xe.' : 'Vàng: chưa nhận · Xanh lá: đã trả xe · Xanh dương: đang về sạc · Cam: đang trả xe.'}</p>
+      {routes.length > 0 && <div className={styles.multiFilters}>
+        <RosterMultiFilter label="Tuyến" options={routes.map(({ routeCode }) => ({ id: routeCode, name: `Tuyến ${routeCode}` }))} selected={routeFilter} onChange={(ids) => { setRouteFilter(ids); setExpandedGroup(null); }} />
+        <RosterMultiFilter label="Trạm sạc" options={stations} selected={stationFilter} onChange={(ids) => { setStationFilter(ids); setExpandedGroup(null); }} />
+        {view === 'roster' && <RosterMultiFilter label="Trạng thái" options={locationOptions} selected={locationFilter} onChange={setLocationFilter} />}
       </div>}
     </div>
     <DepotMultiFilter options={depots} selected={depotFilter} onChange={(ids) => { setDepotFilter(ids); setExpandedGroup(null); }} />
@@ -184,11 +194,11 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
     {signalError && <p role="alert" className="dashboard-error">{signalError}</p>}
     {view === 'balance' && <section className={styles.balance} aria-labelledby="roster-balance-title">
       <div className={styles.balanceHeading}>
-        <div><h3 id="roster-balance-title">Cân đối xe theo vị trí</h3><p>{stationFilter ? `Trạm ${stationFilter}` : 'Tất cả trạm trong phạm vi được cấp quyền'} · {detailRows.length} xe phù hợp</p></div>
-        <button type="button" className={locationFilter === '' ? styles.active : ''} onClick={() => { setLocationFilter(''); setExpandedGroup(null); }}>Tất cả ({detailRows.length})</button>
+        <div><h3 id="roster-balance-title">Cân đối xe theo vị trí</h3><p>{stationFilter.length ? stationFilter.join(', ') : 'Tất cả trạm trong phạm vi được cấp quyền'} · {detailRows.length} xe phù hợp</p></div>
+        <button type="button" className={!locationFilter.length ? styles.active : ''} onClick={() => { setLocationFilter([]); setExpandedGroup(null); }}>Tất cả ({scopedRows.length})</button>
       </div>
       <div className={styles.statusFilters} aria-label="Lọc theo trạng thái xe">
-        {locations.map((location) => <button key={location} type="button" className={locationFilter === location ? styles.active : ''} onClick={() => { setLocationFilter(location); setExpandedGroup(null); }}>{location} ({statusCounts.get(location) ?? 0})</button>)}
+        {locations.map((location) => <button key={location} type="button" aria-pressed={locationFilter.includes(location)} className={locationFilter.includes(location) ? styles.active : ''} onClick={() => { setLocationFilter((selected) => selected.includes(location) ? selected.filter((value) => value !== location) : [...selected, location]); setExpandedGroup(null); }}>{location} ({statusCounts.get(location) ?? 0})</button>)}
       </div>
       <div className={styles.balanceGrid}>
         {balanceGroups.map((group) => <article className={styles.balanceCard} key={group.key}>

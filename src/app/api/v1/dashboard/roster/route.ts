@@ -65,7 +65,7 @@ export async function GET() {
     route.ends.set(row.plan_route_end_id, end);
     const task = taskBySchedule.get(row.id);
     const status = task?.status;
-    const location = status === 'giao_dau_ben' || status === 'hoan_thanh' ? 'Đã sạc'
+    const location = status === 'giao_dau_ben' || status === 'hoan_thanh' ? 'Đã trả xe'
       : status === 'nhan_xe_dau_ben' ? 'Đang về sạc'
         : status === 'nhan_tram_sac' ? 'Đang trả xe'
           : status === 'giao_tram_sac' || status === 'doi_sac' ? 'Trạm sạc'

@@ -42,6 +42,17 @@ export function inChargingShift(value: string, serviceDate: string) {
   return getChargingServiceDate(Date.parse(value)) === serviceDate;
 }
 
+export function chargingShiftEnd(serviceDate: string) {
+  return Date.parse(`${serviceDate}T08:00:00+07:00`) + 86_400_000;
+}
+
+export function getClosingChargingServiceDate(time: number) {
+  const vietnamTime = new Date(time + 7 * 3_600_000);
+  if (vietnamTime.getUTCHours() < 8 || vietnamTime.getUTCHours() >= 20) return null;
+  vietnamTime.setUTCDate(vietnamTime.getUTCDate() - 1);
+  return vietnamTime.toISOString().slice(0, 10);
+}
+
 export function sourceChargingState(status: unknown): 'charging' | 'finished' | null {
   const key = textKey(status);
   if (['dang sac', 'dang ket thuc', 'charging'].includes(key)) return 'charging';

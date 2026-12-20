@@ -1,13 +1,14 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import * as XLSX from 'xlsx';
-import { getChargingServiceDate, inChargingShift, plateKey, readSignalRows, sourceChargingState, sourceSoc, sourceTime, textKey } from '../src/domain/vehicle-signals/observations.ts';
+import { chargingShiftEnd, getChargingServiceDate, getClosingChargingServiceDate, inChargingShift, plateKey, readSignalRows, sourceChargingState, sourceSoc, sourceTime, textKey } from '../src/domain/vehicle-signals/observations.ts';
 
 const sourceUrl = 'https://admin.futaev.vn/charge-transaction';
 const destination = 'https://futa-ev-dispatch.vercel.app/api/v1/vehicle-signals';
 const args = process.argv.slice(2);
 const fileArg = args.find(arg => !arg.startsWith('--'));
 const preview = args.includes('--preview');
+const closeShift = args.includes('--close-shift');
 const profile = resolve(process.env.FUTA_CHARGING_BROWSER_PROFILE || join(process.env.LOCALAPPDATA || process.cwd(), 'FUTA-EV-Dispatch', 'charging-browser'));
 const runLog = process.env.FUTA_CHARGING_LOG;
 const loginMarker = join(profile, '.futa-charging-ready');
@@ -37,11 +38,11 @@ function selectedRows(bytes, observedAt, serviceDate) {
     const status = textKey(row.status);
     const station = String(row.station ?? '').trim();
     const sessionId = String(row.sessionId ?? '').trim();
-    if (!sourceChargingState(status) || !startedAt || !inChargingShift(startedAt, serviceDate) || startedAt > observedAt
-      || !/^[A-Z0-9]{5,15}$/.test(plate) || !station || !sessionId || typeof soc !== 'number') return [];
-    return [{ plate, startedAt, ...(finishedAt ? { finishedAt } : {}), status, soc, station, sessionId }];
+    if (!startedAt || !inChargingShift(startedAt, serviceDate) || startedAt > observedAt || !/^[A-Z0-9]{5,15}$/.test(plate)) return [];
+    if (!closeShift && (!sourceChargingState(status) || !station || !sessionId || typeof soc !== 'number')) return [];
+    return [{ plate, startedAt, ...(finishedAt ? { finishedAt } : {}), status, soc: soc ?? null, station, sessionId }];
   });
-  return { serviceDate, observedAt, rows };
+  return { serviceDate, observedAt, closeShift, rows };
 }
 
 async function downloadWorkbook(interactive, serviceDate) {
@@ -101,25 +102,32 @@ async function main() {
   if (args.includes('--scheduled') && !existsSync(loginMarker)) return;
   if (!interactive && !dryRun && (!token || token.length < 32)) throw new Error('Thiếu STATION_READER_TOKEN trên máy đồng bộ.');
   const fileTime = fileArg ? statSync(fileArg).mtime : null;
-  const serviceDate = getChargingServiceDate(fileTime?.getTime() ?? Date.now());
+  const getServiceDate = closeShift ? getClosingChargingServiceDate : getChargingServiceDate;
+  const serviceDate = getServiceDate(fileTime?.getTime() ?? Date.now());
   if (!interactive && !serviceDate) {
-    if (!args.includes('--scheduled')) logResult('Ngoài giờ đồng bộ sạc 20:00–08:00 (giờ Việt Nam).');
+    if (!args.includes('--scheduled')) logResult(closeShift ? 'Chỉ chốt ca từ 08:00 đến trước 20:00.' : 'Ngoài giờ đồng bộ sạc 20:00–08:00 (giờ Việt Nam).');
     return;
   }
+  if (!closeShift && !fileTime && !interactive && args.includes('--scheduled') && chargingShiftEnd(serviceDate) - Date.now() < 4 * 60_000) return;
   const downloaded = fileTime ? { bytes: readFileSync(fileArg), observedAt: fileTime.toISOString() } : await downloadWorkbook(interactive, serviceDate);
   if (!downloaded) return;
-  if (!inChargingShift(downloaded.observedAt, serviceDate)) {
+  if (closeShift ? Date.parse(downloaded.observedAt) < chargingShiftEnd(serviceDate) : !inChargingShift(downloaded.observedAt, serviceDate)) {
     logResult('Ca sạc đã kết thúc trước khi tải xong báo cáo. Không nhập dữ liệu của lượt này.');
     return;
   }
   const payload = selectedRows(downloaded.bytes, downloaded.observedAt, serviceDate);
-  logResult(JSON.stringify({ serviceDate: payload.serviceDate, observedAt: payload.observedAt, rows: payload.rows.length, dryRun }));
-  if (dryRun || !payload.rows.length) return;
-  for (let offset = 0; offset < payload.rows.length; offset += 2000) {
+  logResult(JSON.stringify({ serviceDate: payload.serviceDate, observedAt: payload.observedAt, rows: payload.rows.length, closeShift, dryRun }));
+  if (dryRun || (!closeShift && !payload.rows.length)) return;
+  const batchSize = closeShift ? Math.max(1, payload.rows.length) : 2000;
+  for (let offset = 0; offset < Math.max(1, payload.rows.length); offset += batchSize) {
+    const body = JSON.stringify({ ...payload, preview, rows: payload.rows.slice(offset, offset + batchSize) });
+    if (Buffer.byteLength(body) > 4_000_000 || (closeShift && payload.rows.length > 12_000)) {
+      throw new Error('Báo cáo ca quá lớn để đối chiếu toàn bộ trong một lượt.');
+    }
     const response = await fetch(destination, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(45000),
       headers: { 'Content-Type': 'application/json', 'x-station-reader-token': token },
-      body: JSON.stringify({ ...payload, preview, rows: payload.rows.slice(offset, offset + 2000) }),
+      body,
     });
     const result = await response.json().catch(() => null);
     if (response.status === 404 && result?.error?.message === 'Ngày vận doanh này chưa có Bảng tài.') {
@@ -127,8 +135,8 @@ async function main() {
       return;
     }
     if (!response.ok || !result) throw new Error(result?.error?.message ?? `Máy chủ import báo HTTP ${response.status}.`);
-    const { matched, saved, unchanged, counts } = result;
-    logResult(JSON.stringify({ matched, saved, unchanged, counts }));
+    const { matched, saved, unchanged, counts, audit } = result;
+    logResult(JSON.stringify({ matched, saved, unchanged, counts, audit }));
   }
 }
 
