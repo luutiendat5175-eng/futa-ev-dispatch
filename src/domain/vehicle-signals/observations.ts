@@ -42,6 +42,13 @@ export function inChargingShift(value: string, serviceDate: string) {
   return getChargingServiceDate(Date.parse(value)) === serviceDate;
 }
 
+export function sourceChargingState(status: unknown): 'charging' | 'finished' | null {
+  const key = textKey(status);
+  if (['dang sac', 'dang ket thuc', 'charging'].includes(key)) return 'charging';
+  if (['da ket thuc', 'finished', 'completed'].includes(key)) return 'finished';
+  return null;
+}
+
 export function chargingLabel(state: 'charging' | 'finished', observedAt: string, now: number) {
   if (state === 'finished') return 'Pin cuối phiên';
   return now - Date.parse(observedAt) > 20 * 60000 ? 'Dữ liệu sạc cũ' : 'Đang sạc';

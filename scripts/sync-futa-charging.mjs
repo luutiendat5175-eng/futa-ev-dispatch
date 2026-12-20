@@ -1,11 +1,10 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import * as XLSX from 'xlsx';
-import { getChargingServiceDate, inChargingShift, plateKey, readSignalRows, sourceSoc, sourceTime, textKey } from '../src/domain/vehicle-signals/observations.ts';
+import { getChargingServiceDate, inChargingShift, plateKey, readSignalRows, sourceChargingState, sourceSoc, sourceTime, textKey } from '../src/domain/vehicle-signals/observations.ts';
 
 const sourceUrl = 'https://admin.futaev.vn/charge-transaction';
 const destination = 'https://futa-ev-dispatch.vercel.app/api/v1/vehicle-signals';
-const supportedStates = new Set(['dang sac', 'charging', 'da ket thuc', 'finished', 'completed']);
 const args = process.argv.slice(2);
 const fileArg = args.find(arg => !arg.startsWith('--'));
 const preview = args.includes('--preview');
@@ -38,7 +37,7 @@ function selectedRows(bytes, observedAt, serviceDate) {
     const status = textKey(row.status);
     const station = String(row.station ?? '').trim();
     const sessionId = String(row.sessionId ?? '').trim();
-    if (!supportedStates.has(status) || !startedAt || !inChargingShift(startedAt, serviceDate) || startedAt > observedAt
+    if (!sourceChargingState(status) || !startedAt || !inChargingShift(startedAt, serviceDate) || startedAt > observedAt
       || !/^[A-Z0-9]{5,15}$/.test(plate) || !station || !sessionId || typeof soc !== 'number') return [];
     return [{ plate, startedAt, ...(finishedAt ? { finishedAt } : {}), status, soc, station, sessionId }];
   });
@@ -65,14 +64,8 @@ async function downloadWorkbook(interactive, serviceDate) {
     await page.getByRole('columnheader', { name: 'Mã phiên sạc', exact: true }).waitFor({ timeout: 25000 }).catch(() => {
       throw new Error('Không thấy bảng phiên sạc. Kiểm tra phiên đăng nhập FUTA EV bằng --login.');
     });
-    const chargingFilter = page.locator('.dropdown').filter({
-      has: page.getByRole('link', { name: 'Đang sạc', exact: true, includeHidden: true }),
-    }).filter({
-      has: page.getByRole('link', { name: 'Khởi tạo', exact: true, includeHidden: true }),
-    });
-    await chargingFilter.getByRole('button', { name: /^(Tất cả|Đang sạc)(\s|$)/ }).click({ timeout: 15000 });
-    await chargingFilter.getByRole('link', { name: 'Đang sạc', exact: true }).click({ timeout: 15000 });
-    await page.getByRole('button', { name: /^Đang sạc(\s|$)/ }).waitFor({ timeout: 15000 });
+    // A fresh page starts with all statuses. Filtering to active sessions drops
+    // the final SOC as soon as the vehicle leaves the charging list.
     await page.getByText('Tải xuống', { exact: true }).click({ timeout: 15000 });
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('button', { name: /30 ngày gần nhất/ }).click({ timeout: 15000 });
@@ -134,8 +127,8 @@ async function main() {
       return;
     }
     if (!response.ok || !result) throw new Error(result?.error?.message ?? `Máy chủ import báo HTTP ${response.status}.`);
-    const { matched, saved, counts } = result;
-    logResult(JSON.stringify({ matched, saved, counts }));
+    const { matched, saved, unchanged, counts } = result;
+    logResult(JSON.stringify({ matched, saved, unchanged, counts }));
   }
 }
 

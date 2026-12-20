@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
 import { z } from 'zod';
-import { inChargingShift, inOperatingNight, plateKey, readSignalRows, sourceSoc, sourceTime, stationKey, textKey } from '@/domain/vehicle-signals/observations';
+import { inChargingShift, inOperatingNight, plateKey, readSignalRows, sourceChargingState, sourceSoc, sourceTime, stationKey } from '@/domain/vehicle-signals/observations';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 import { readSignalPages, signalSchemaMissing } from '@/infrastructure/vehicle-signals/data';
@@ -27,6 +27,7 @@ const readerSchema = z.object({
 type Incoming = { plate: unknown; startedAt: unknown; station?: unknown; sessionId?: unknown; status?: unknown; soc?: unknown; finishedAt?: unknown };
 type TaskMatch = { vehicle_id: string; to_station_id: string; vehicles: { license_plate: string }; charging_stations: { name: string; code: string } };
 type Station = { id: string; name: string; code: string };
+type SavedFinalReading = Pick<ChargingObservation, 'vehicle_id' | 'station_id' | 'session_id' | 'soc' | 'finished_at'>;
 
 function authorizedReader(request: Request) {
   const secret = process.env.STATION_READER_TOKEN;
@@ -133,8 +134,7 @@ export async function POST(request: Request) {
         if (!previous || started > previous.reported_at) pending.set(id, { vehicle_id: id, reported_at: started });
         continue;
       }
-      const status = textKey(row.status);
-      const state = ['dang sac','charging'].includes(status) ? 'charging' : ['da ket thuc','finished','completed'].includes(status) ? 'finished' : null;
+      const state = sourceChargingState(row.status);
       if (!state) { counts.ignored++; continue; }
       const station = stationKey(row.station);
       const plannedStations = new Set(vehicleTasks.filter(task => station && [task.charging_stations.name, task.charging_stations.code].map(stationKey).includes(station)).map(task => task.to_station_id));
@@ -153,11 +153,22 @@ export async function POST(request: Request) {
     }
     const rows = kind === 'handover' ? [...pending.values()] : [...charging.values()];
     if (preview || rows.length === 0) return NextResponse.json({ preview, matched: rows.length, saved: 0, issues, counts });
+    const settled = machine && [...charging.values()].some((row) => row.state === 'finished')
+      ? await readSignalPages<SavedFinalReading>((from, to) => db.from('vehicle_charging_observations')
+        .select('vehicle_id,station_id,session_id,soc,finished_at').eq('daily_plan_id', plan.data.id).eq('state','finished').order('vehicle_id').range(from,to))
+      : [];
+    const finalByVehicle = new Map(settled.map((row) => [row.vehicle_id, row]));
     const parameters = { p_plan: plan.data.id, p_actor: actor?.userId ?? null };
+    let unchanged = 0;
     const actualStationReadings: ChargingObservation[] = [], plannedStationReadings: ChargingObservation[] = [];
     for (const { otherStation, ...reading } of charging.values()) {
+      const previous = finalByVehicle.get(reading.vehicle_id);
+      if (reading.state === 'finished' && previous?.session_id === reading.session_id && previous.station_id === reading.station_id
+        && previous.soc === reading.soc && previous.finished_at && reading.finished_at
+        && Date.parse(previous.finished_at) === Date.parse(reading.finished_at)) { unchanged++; continue; }
       (otherStation ? actualStationReadings : plannedStationReadings).push(reading);
     }
+    if (unchanged === rows.length) return NextResponse.json({ matched: rows.length, saved: 0, unchanged, issues, counts });
     const result = kind === 'handover'
       ? await db.rpc('import_vehicle_signals', { ...parameters, p_kind: kind, p_rows: rows })
       : await db.rpc('import_vehicle_charging_shift', { ...parameters, p_rows: plannedStationReadings });
@@ -166,7 +177,7 @@ export async function POST(request: Request) {
     }
     if (result.error) throw result.error;
     const saved = (result.data ?? 0) + await saveOtherStationObservations(db, plan.data.id, actualStationReadings);
-    return NextResponse.json({ matched: rows.length, saved, issues, counts });
+    return NextResponse.json({ matched: rows.length, saved, unchanged, issues, counts });
   } catch (error) {
     if (error instanceof UnauthenticatedError) return message('Vui lòng đăng nhập lại.', 401);
     if (signalSchemaMissing(error) || (error as {code?: string})?.code === 'PGRST202') return message('Cần chạy migration 202612170001 trước khi đồng bộ.', 503);
