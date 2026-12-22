@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { YardLocation } from '@/components/yard-map/YardMapCanvas';
 import { StreetOperationsMap } from '@/features/map/StreetOperationsMap';
 import { TaskKanbanBoard } from '@/features/dispatch-tasks/TaskKanbanBoard';
@@ -27,6 +27,15 @@ export default function DashboardPage() {
   const activeTrip = actor?.role === 'lai_xe' ? cards.find((task) =>
     task.loaiTask === 'di_chuyen' && task.assignedUserId === actor.userId
     && (task.trangThai === 'nhan_xe_dau_ben' || task.trangThai === 'nhan_tram_sac')) : undefined;
+  const activeTripId = activeTrip?.id;
+  const previousTripId = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (previousTripId.current && !activeTripId) {
+      setQ('');
+      setStation(null);
+    }
+    previousTripId.current = activeTripId;
+  }, [activeTripId]);
   const visibleTasks = activeTrip ? [activeTrip] : filtered;
   const downloadLct=()=>{const rows=buildLctExportRows(cards.filter(item=>item.loaiTask==='di_chuyen').map(item=>({id:item.id,status:item.trangThai,vehiclePlate:item.vehiclePlate??null,vehicleTypeCode:item.vehicleTypeCode??null,routeCode:item.routeCode??null,rosterSequence:item.sequence??null,departureAt:item.departureAt??null,priorityLctAt:item.priorityLctAt??null,stationId:item.toLocationId??null,stationName:item.stationName??null})),viTime,taskStatusLabel);const csv='\uFEFF'+rows.map(row=>row.map(value=>`"${String(value).replaceAll('"','""')}"`).join(',')).join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=`LCT-${new Date().toISOString().slice(0,10)}.csv`;link.click();URL.revokeObjectURL(url);};
   useEffect(() => {
