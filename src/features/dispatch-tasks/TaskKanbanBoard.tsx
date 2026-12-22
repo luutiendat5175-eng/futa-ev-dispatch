@@ -5,6 +5,7 @@ import { groupTasksIntoKanbanColumns, isTaskOverdue, type KanbanTask } from '@/d
 import { TaskProofAction } from './TaskProofAction';
 import type { UserRole } from '@/domain/task/taskStateMachine';
 import { PendingPhotoOperation } from './PendingPhotoOperation';
+import { isReceivingStage } from '@/domain/task/vehicleReceivingControl';
 
 const time = (value?: string | null) => value ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' }).format(new Date(value)) : '—';
 
@@ -28,7 +29,17 @@ export function TaskKanbanBoard({ tasks, scope, actor, focusOnTrip = false, onTa
     </div>}
     <div className="kanban-scroll" key={focusOnTrip ? 'current-trip' : 'all-trips'}>{columns.map((column) => {
       const accent = ['#64748b', '#2563eb', '#0d9488', '#ea580c'][column.index];
-      return <section key={column.status} className="kanban-column"><header><span className="kanban-dot" style={{ background: accent }} />{column.label}<span className="kanban-count" style={{ background: accent }}>{column.tasks.length}</span></header><div className="kanban-cards">{column.tasks.map((task) => <article key={task.id} className={isTaskOverdue(task, now) ? 'task-card overdue' : 'task-card'}><strong className="task-plate">{task.vehiclePlate ?? 'Chưa có biển số'}</strong><div className="task-details"><span>Tuyến {task.routeCode ?? '—'}</span><span>Giờ XB: {time(task.departureAt)}</span><b className="task-roster-order">Thứ tự tài: {task.sequence ?? '—'}</b></div>{isTaskOverdue(task, now) && <p className="task-overdue">Quá ETA</p>}<TaskProofAction taskId={task.id} status={task.trangThai} assignedUserId={task.assignedUserId} actor={actor} vehiclePlate={task.vehiclePlate ?? null} receivingControl={task.receivingControl} onSuccess={onTaskChanged} /></article>)}{!column.tasks.length && <p className="task-empty">Chưa có xe</p>}</div></section>;
+      return <section key={column.status} className="kanban-column"><header><span className="kanban-dot" style={{ background: accent }} />{column.label}<span className="kanban-count" style={{ background: accent }}>{column.tasks.length}</span></header><div className="kanban-cards">{column.tasks.map((task) => {
+        const locked = task.receivingControl?.locked && isReceivingStage(task.trangThai);
+        const overdue = !locked && isTaskOverdue(task, now);
+        return <article key={task.id} className={`task-card${overdue ? ' overdue' : ''}${locked ? ' task-card-locked' : ''}`}>
+          <strong className="task-plate">{task.vehiclePlate ?? 'Chưa có biển số'}</strong>
+          <div className="task-details"><span>Tuyến {task.routeCode ?? '—'}</span><span>Giờ XB: {time(task.departureAt)}</span><b className="task-roster-order">Thứ tự tài: {task.sequence ?? '—'}</b></div>
+          {overdue && <p className="task-overdue">Quá ETA</p>}
+          <TaskProofAction taskId={task.id} status={task.trangThai} assignedUserId={task.assignedUserId} actor={actor}
+            vehiclePlate={task.vehiclePlate ?? null} receivingControl={task.receivingControl} onSuccess={onTaskChanged} />
+        </article>;
+      })}{!column.tasks.length && <p className="task-empty">Chưa có xe</p>}</div></section>;
     })}</div>
   </>;
 }

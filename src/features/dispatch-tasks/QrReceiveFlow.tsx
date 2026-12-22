@@ -14,17 +14,20 @@ export function QrReceiveFlow({ actor }: { actor: { userId: string; role: UserRo
   const [open, setOpen] = useState(false); const [task, setTask] = useState<Task | null>(null); const [message, setMessage] = useState(''); const [confirmed, setConfirmed] = useState(false);
   const scan = async (payload: { vehicleId: string }) => { setOpen(false); setMessage('Đang kiểm tra task…'); const response = await authFetch(`/api/v1/qr/vehicle-task?vehicleId=${encodeURIComponent(payload.vehicleId)}`); const data = await response.json(); if (!response.ok) { setTask(null); setMessage(data.error?.message ?? 'Không tìm thấy task.'); return; } setTask(data.task); setConfirmed(false); setMessage(''); };
   const scanAgain = () => { setTask(null); setConfirmed(false); setOpen(true); };
+  const locked = task?.receivingControl?.locked && isReceivingStage(task.status);
   return <div className="qr-flow">
     <button className="qr-scan-button" onClick={() => { setTask(null); setConfirmed(false); setMessage(''); setOpen(true); }}>Quét QR nhận xe</button>
     {open && <QrScanner onScan={scan} onClose={() => setOpen(false)} />}
     {message && <span>{message}</span>}
     {task && <div className="qr-task-modal"><div>
       <button className="qr-close" onClick={() => setTask(null)}>×</button>
-      <p className="workspace-eyebrow">KIỂM TRA ĐÚNG XE</p>
-      <div className="qr-plate-line"><h2>{task.licensePlate}</h2><b className="qr-priority">Ưu tiên {task.priority ?? '—'}</b></div>
-      <p>Tuyến {task.routeCode} · {task.routeEndName}</p>
-      <p>STT bảng tài: <b>{task.sequence ?? '—'}</b> · Giờ xuất bến: <b>{time(task.departureAt)}</b></p>
-      {task.receivingControl?.locked && isReceivingStage(task.status) ?
+      {!locked && <p className="workspace-eyebrow">KIỂM TRA ĐÚNG XE</p>}
+      <div className="qr-plate-line"><h2>{task.licensePlate}</h2>{!locked && <b className="qr-priority">Ưu tiên {task.priority ?? '—'}</b>}</div>
+      {!locked && <>
+        <p>Tuyến {task.routeCode} · {task.routeEndName}</p>
+        <p>STT bảng tài: <b>{task.sequence ?? '—'}</b> · Giờ xuất bến: <b>{time(task.departureAt)}</b></p>
+      </>}
+      {locked ?
         <TaskProofAction taskId={task.id} status={task.status} assignedUserId={task.assignedUserId} actor={actor} vehiclePlate={task.licensePlate} receivingControl={task.receivingControl} /> :
         (task.status === 'chua_sac' && (!task.assignedUserId || task.assignedUserId === actor?.userId)) || task.status === 'giao_tram_sac' ? (confirmed ?
         <TaskProofAction taskId={task.id} status={task.status} assignedUserId={task.assignedUserId} actor={actor} vehiclePlate={task.licensePlate} receivingControl={task.receivingControl} startPhotoPicker autoOpenCamera onSuccess={() => { setTask(null); setMessage('Đã nhận xe và lưu ảnh.'); }} /> :

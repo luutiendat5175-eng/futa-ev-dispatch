@@ -18,6 +18,5 @@
 .reviewList button[aria-pressed='true'] { outline: 2px solid #0d9488; }
 .reviewList img, .expanded img { display: block; }
 .expanded img { width: 100% !important; height: auto !important; max-height: 46dvh; object-fit: contain !important; }
-.locked { color: #b42318; font-weight: 700; }
-.note { white-space: pre-wrap; overflow-wrap: anywhere; }
-:global(html.dark) .locked, :global(html.dark) .action [role='alert'] { color: #fca5a5; }
+.note { font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+:global(html.dark) .action [role='alert'] { color: #fca5a5; }

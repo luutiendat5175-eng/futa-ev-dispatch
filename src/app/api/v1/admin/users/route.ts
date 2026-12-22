@@ -2,12 +2,11 @@ import { NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
+import { employeeAuthEmail, employeeCodeKey } from '@/domain/auth/employeeCredentials';
 
 export const runtime = 'nodejs';
 const ROLES = new Set(['admin', 'dieu_do', 'dieu_phoi', 'lai_xe']);
-const defaultPassword = '123456';
-const internalEmail = (code: string) => `${code.toLowerCase()}@noibo.local`;
-const cleanCode = (value: unknown) => String(value ?? '').trim().toUpperCase();
+const cleanCode = (value: unknown) => employeeCodeKey(String(value ?? ''));
 const cleanName = (value: unknown) => String(value ?? '').trim();
 const isActive = (value: unknown) => !['false', '0', 'không', 'khong', 'inactive'].includes(String(value ?? '').trim().toLowerCase());
 const normalize = (value: unknown) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').replace(/[^a-z0-9]+/gi, '').toUpperCase();
@@ -49,7 +48,7 @@ type Payload = { employeeCode: string; fullName: string; role: string; isActive?
 async function createEmployee(db: ReturnType<typeof createServiceRoleClient>, actorId: string, payload: Payload) {
   const employeeCode = cleanCode(payload.employeeCode); const fullName = cleanName(payload.fullName); const role = String(payload.role ?? 'lai_xe');
   if (!employeeCode || !fullName || !ROLES.has(role)) throw new Error('MSNV, họ tên hoặc vai trò không hợp lệ.');
-  const { data: created, error: authError } = await db.auth.admin.createUser({ email: internalEmail(employeeCode), password: defaultPassword, email_confirm: true });
+  const { data: created, error: authError } = await db.auth.admin.createUser({ email: employeeAuthEmail(employeeCode), email_confirm: true });
   if (authError || !created.user) throw new Error(authError?.message ?? 'Không thể tạo tài khoản đăng nhập.');
   const { error: profileError } = await db.from('profiles').insert({ id: created.user.id, employee_code: employeeCode, full_name: fullName, role, is_active: payload.isActive !== false });
   if (profileError) { await db.auth.admin.deleteUser(created.user.id); throw new Error(profileError.message); }
@@ -114,8 +113,12 @@ export async function POST(request: Request) {
   try {
     const actor = await adminOnly(); const db = createServiceRoleClient(); const body = await request.json();
     const id = await createEmployee(db, actor.userId, body);
-    return NextResponse.json({ id, defaultPassword });
-  } catch (error) { return NextResponse.json({ error: { message: error instanceof Error ? error.message : 'Không thể tạo nhân viên.' } }, { status: 400 }); }
+    return NextResponse.json({ id });
+  } catch (error) {
+    if (error instanceof UnauthenticatedError) return NextResponse.json({ error: { message: 'Bạn cần đăng nhập lại.' } }, { status: 401 });
+    if (error instanceof Error && error.message === 'FORBIDDEN') return NextResponse.json({ error: { message: 'Chỉ admin được tạo nhân viên.' } }, { status: 403 });
+    return NextResponse.json({ error: { message: error instanceof Error ? error.message : 'Không thể tạo nhân viên.' } }, { status: 400 });
+  }
 }
 
 export async function PUT(request: Request) {
@@ -125,7 +128,7 @@ export async function PUT(request: Request) {
     if (!id || !employeeCode || !fullName || !ROLES.has(role)) throw new Error('Dữ liệu nhân viên không hợp lệ.');
     const { data: before } = await db.from('profiles').select('employee_code').eq('id', id).maybeSingle();
     if (!before) throw new Error('Không tìm thấy nhân viên.');
-    if (before.employee_code !== employeeCode) { const { error } = await db.auth.admin.updateUserById(id, { email: internalEmail(employeeCode), email_confirm: true }); if (error) throw new Error(error.message); }
+    if (before.employee_code !== employeeCode) { const { error } = await db.auth.admin.updateUserById(id, { email: employeeAuthEmail(employeeCode), email_confirm: true }); if (error) throw new Error(error.message); }
     const { error } = await db.from('profiles').update({ employee_code: employeeCode, full_name: fullName, role, is_active: body.isActive !== false, updated_at: new Date().toISOString() }).eq('id', id);
     if (error) throw new Error(error.message);
     await saveAssignments(db, id, role, (body.stationCodes ?? []).map(cleanCode).filter(Boolean), actor.userId);

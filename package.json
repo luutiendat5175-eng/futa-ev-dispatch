@@ -8,7 +8,6 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "reset-pin": "node --env-file=.env.local scripts/reset-internal-pin.mjs",
     "delete-oldest-photos": "node --env-file=.env.local scripts/delete-oldest-photos.mjs"
   },
   "dependencies": {

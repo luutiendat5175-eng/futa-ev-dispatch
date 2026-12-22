@@ -28,6 +28,8 @@ export function RosterVehicleDialog({ row, actor, controlAvailable, onClose, onR
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const canManage = actor.role === 'admin' || actor.role === 'dieu_phoi';
+  const locked = row.receivingControl?.locked === true;
+  const showDetails = !locked || canManage;
   const canReceive = actor.role === 'lai_xe' && (
     (row.taskStatus === 'chua_sac' && (!row.assignedUserId || row.assignedUserId === actor.userId))
     || row.taskStatus === 'giao_tram_sac'
@@ -39,10 +41,10 @@ export function RosterVehicleDialog({ row, actor, controlAvailable, onClose, onR
 
   return <dialog ref={dialog} className={styles.vehicleDialog} aria-labelledby="roster-vehicle-title" onClose={onClose}>
     <div className={styles.dialogHeader}>
-      <div><h2 id="roster-vehicle-title">{row.licensePlate}</h2><p>{row.location}</p></div>
+      <div><h2 id="roster-vehicle-title">{row.licensePlate}</h2>{showDetails && <p>{row.location}</p>}</div>
       <button type="button" onClick={() => dialog.current?.close()}>Đóng</button>
     </div>
-    <p>{row.depotName} → {row.chargingStation}</p>
+    {showDetails && <p>{row.depotName} → {row.chargingStation}</p>}
     {canManage ? controlAvailable
       ? <ReceivingControlForm key={row.taskId} row={row} onSaved={onControlChanged} />
       : <p>Cần cập nhật cơ sở dữ liệu để sử dụng khóa nhận xe và ghi chú.</p>
@@ -51,9 +53,9 @@ export function RosterVehicleDialog({ row, actor, controlAvailable, onClose, onR
           assignedUserId={row.assignedUserId} actor={actor} vehiclePlate={row.licensePlate}
           receivingControl={row.receivingControl} autoOpenCamera reviewBeforeUpload onSuccess={onReceived} />
         : <>
-          {row.receivingControl?.locked && <strong className={styles.lockLabel}>Khóa nhận xe</strong>}
+          {locked && <span className="visually-hidden">Xe đang khóa nhận</span>}
           {row.receivingControl?.note && <p className={styles.receivingNote}>{row.receivingControl.note}</p>}
-          <p>{isReceivingStage(row.taskStatus) && row.assignedUserId ? 'Xe đã được giao cho nhân viên khác.' : 'Xe hiện chưa ở bước nhận.'}</p>
+          {!locked && <p>{isReceivingStage(row.taskStatus) && row.assignedUserId ? 'Xe đã được giao cho nhân viên khác.' : 'Xe hiện chưa ở bước nhận.'}</p>}
         </>}
   </dialog>;
 }

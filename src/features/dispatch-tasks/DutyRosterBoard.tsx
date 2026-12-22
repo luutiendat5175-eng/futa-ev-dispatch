@@ -47,6 +47,7 @@ const buildVersion = process.env.NEXT_PUBLIC_DISPATCH_BUILD_VERSION;
 const returned = (location: string) => location === 'Đã trả xe' || location === 'Đã sạc';
 const locationClass = (location: string) => returned(location) ? 'roster-charged' : location === 'Chưa nhận' ? 'roster-waiting' : location === 'Đang về sạc' ? 'roster-outbound' : location === 'Đang trả xe' ? 'roster-returning' : '';
 function rosterRowClass(row: Row, handoverFeedActive: boolean) {
+  if (row.receivingControl?.locked) return styles.receivingLocked;
   if (row.location === 'Chưa nhận' && handoverFeedActive && row.signals) {
     return row.signals.reportAt ? styles.reportedShift : styles.awaitingShiftReport;
   }
@@ -268,8 +269,8 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
           setVehicleNotice('');
           setSelectedSchedule(row.scheduleId);
         }}>{row.licensePlate}</button> : row.licensePlate}
-        {row.receivingControl?.locked && <span className={styles.lockLabel}>Khóa nhận</span>}
-        {row.receivingControl?.note && <span className={styles.noteIndicator}>Có ghi chú</span>}
+        {row.receivingControl?.locked && <span className="visually-hidden">Xe đang khóa nhận</span>}
+        {row.receivingControl?.note && <span className={styles.rosterReceivingNote}>{row.receivingControl.note}</span>}
       </td><td>Ưu tiên {row.priority}</td><td>{row.chargingStation}</td><td className={styles.signalCell}>{vehicleLocation(row)}</td></tr>)}</tbody></table></div>)}</section>)}
       {!filtered.length && <p>Không có xe phù hợp với bộ lọc.</p>}
     </div>)}

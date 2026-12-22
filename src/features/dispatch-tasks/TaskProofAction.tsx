@@ -93,7 +93,7 @@ export function TaskProofAction({ taskId, status, assignedUserId, actor, vehicle
   }
   if (!actor) return <span className="task-note">Đang xác minh phiên…</span>;
   return <div className={`task-action ${styles.action}`} id={`task-proof-${taskId}`}>
-    {receivingControl?.locked && <span className={styles.locked}>Khóa nhận xe</span>}
+    {receivingControl?.locked && <span className="visually-hidden">Xe đang khóa nhận</span>}
     {receivingControl?.note && <span className={styles.note}>{receivingControl.note}</span>}
     {driver && receivingLocked && operationId && <button type="button" disabled={busy || operation.loading} onClick={() => void operation.cancel()}>Hủy bước chuẩn bị</button>}
     {canProcess && (operationId ? <div className={styles.picker}>

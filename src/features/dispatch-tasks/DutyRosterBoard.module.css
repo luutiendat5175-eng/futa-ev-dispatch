@@ -124,8 +124,18 @@
   text-underline-offset: 0.16em;
   cursor: pointer;
 }
-.lockLabel { display: block; margin-top: 0.3rem; color: #b42318; font-size: 0.8rem; font-weight: 700; }
-.noteIndicator { display: block; margin-top: 0.2rem; font-size: 0.75rem; }
+.routeTable tr.receivingLocked td { background: #f1f5f9; color: #526175; }
+:global(html.dark) .routeTable tr.receivingLocked td { background: #243247; color: #bdcadc; }
+.rosterReceivingNote {
+  display: block;
+  margin-top: 0.25rem;
+  max-inline-size: 24ch;
+  color: #334155;
+  font-weight: 600;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+:global(html.dark) .rosterReceivingNote { color: #e2e8f0; }
 .vehicleDialog {
   box-sizing: border-box;
   width: min(100% - 1.5rem, 35rem);
@@ -150,4 +160,3 @@
 .receivingNote { white-space: pre-wrap; overflow-wrap: anywhere; }
 .vehicleNotice { margin: 0.5rem 0; font-weight: 650; }
 :global(html.dark) .vehicleDialog { color: #f8fafc; background: #152235; }
-:global(html.dark) .lockLabel { color: #fca5a5; }

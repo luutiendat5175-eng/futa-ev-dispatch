@@ -85,8 +85,13 @@ async function main() {
 
     actor = { userId: 'test-driver', role: 'lai_xe', fullName: 'Lái xe thử' };
     await page.reload();
+    const lockedRow = page.getByRole('row').filter({ has: plate });
+    await lockedRow.getByText('Kiểm tra lốp', { exact: true }).waitFor();
+    assert.equal(await lockedRow.getByText('Có ghi chú', { exact: true }).count(), 0);
+    assert.equal(await lockedRow.getByRole('cell').first().evaluate(cell => getComputedStyle(cell).backgroundColor), 'rgb(241, 245, 249)');
     await plate.click();
     await dialog.getByText('Kiểm tra lốp', { exact: true }).waitFor();
+    assert.equal(await dialog.getByText('Chưa nhận', { exact: true }).count(), 0);
     assert.equal(await dialog.getByRole('button', { name: 'Chụp ảnh' }).count(), 0);
     assert.equal(await dialog.getByRole('checkbox').count(), 0);
     console.log('PASS roster receive: continuous capture, preview/removal, one photo submitted, coordinator control and driver read-only display');

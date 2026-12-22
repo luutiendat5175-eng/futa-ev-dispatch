@@ -1,0 +1,6 @@
+.dialog { width: min(100% - 2rem, 30rem); padding: 1.25rem; border: 1px solid #94a3b8; border-radius: 0.75rem; }
+.dialog::backdrop { background: rgb(15 23 42 / 60%); }
+.dialog label { display: grid; gap: 0.35rem; }
+.dialog input { width: 100%; padding: 0.55rem; font-family: monospace; font-size: 1rem; }
+.dialog footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }
+:global(html.dark) .dialog { color: #f8fafc; background: #152235; }
