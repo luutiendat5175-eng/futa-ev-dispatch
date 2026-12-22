@@ -2,13 +2,14 @@ import { NextResponse } from 'next/server';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 import { loadVehicleSignals, readSignalPages, signalSchemaMissing } from '@/infrastructure/vehicle-signals/data';
+import { loadReceivingControls } from '@/infrastructure/vehicle-signals/receivingControls';
 
 type ScheduleRow = {
   id: string; vehicle_id: string; earliest_departure_at: string; lct_at: string; roster_sequence: number | null; plan_route_end_id: string;
   plan_route_ends: { route_code: string; route_name: string; route_end_name: string; charging_station_id: string; overnight_depot_id: string | null; depots: { name: string } | null; charging_stations: { name: string } | null } | null;
   vehicles: { license_plate: string } | null;
 };
-type TaskRow = { id: string; daily_vehicle_schedule_id: string | null; status: string; updated_at: string };
+type TaskRow = { id: string; daily_vehicle_schedule_id: string | null; status: string; updated_at: string; assigned_profile_id: string | null };
 
 export async function GET() {
   let actor;
@@ -22,10 +23,11 @@ export async function GET() {
   if (signalSchemaMissing(planError)) return NextResponse.json({ error: { message: 'Cần chạy migration 202612170001 để hiển thị trạng thái xe.' } }, { status: 503 });
   if (planError) throw planError;
   if (!plan) return NextResponse.json({ routes: [] });
-  const [schedules, tasks, { handoverFeedActive, signalFor }] = await Promise.all([
+  const [schedules, tasks, { handoverFeedActive, signalFor }, receivingControls] = await Promise.all([
     readSignalPages<ScheduleRow>((a,b) => db.from('daily_vehicle_schedules').select('id,vehicle_id,earliest_departure_at,lct_at,roster_sequence,plan_route_end_id,plan_route_ends(route_code,route_name,route_end_name,charging_station_id,overnight_depot_id,depots(name),charging_stations(name)),vehicles(license_plate)').eq('daily_plan_id', plan.id).order('id').range(a,b)),
-    readSignalPages<TaskRow>((a,b) => db.from('dispatch_tasks').select('id,daily_vehicle_schedule_id,status,updated_at').eq('daily_plan_id', plan.id).eq('task_type','di_chuyen').neq('status','qua_han').order('id').range(a,b)),
+    readSignalPages<TaskRow>((a,b) => db.from('dispatch_tasks').select('id,daily_vehicle_schedule_id,status,updated_at,assigned_profile_id').eq('daily_plan_id', plan.id).eq('task_type','di_chuyen').neq('status','qua_han').order('id').range(a,b)),
     loadVehicleSignals(plan.id, plan.service_date),
+    loadReceivingControls(db, plan.id),
   ]);
 
   let permittedStationIds: Set<string> | null = null;
@@ -75,10 +77,11 @@ export async function GET() {
     if (charging?.source === 'station_reader' && charging.soc !== null
       && (!chargingSyncedAt || Date.parse(charging.observedAt) > Date.parse(chargingSyncedAt))) chargingSyncedAt = charging.observedAt;
     end.rows.push({ depotId: endInfo.overnight_depot_id, depotName: endInfo.depots?.name ?? "Bãi chưa xác định", scheduleId: row.id, sequence: row.roster_sequence, departureAt: row.earliest_departure_at, licensePlate: row.vehicles?.license_plate ?? '—', priority: priority.get(row.id), chargingStation: endInfo.charging_stations?.name ?? '—', location,
-      taskId: task?.id, signals });
+      taskId: task?.id, taskStatus: status, assignedUserId: task?.assigned_profile_id ?? null,
+      receivingControl: receivingControls?.get(row.vehicle_id) ?? null, signals });
   }
   const routeNumber = (code: string) => Number(code.replace(/\D/g, '')) || Number.MAX_SAFE_INTEGER;
-  return NextResponse.json({ plan, handoverFeedActive, chargingSyncedAt, routes: [...groups.values()].sort((a, b) => routeNumber(a.routeCode) - routeNumber(b.routeCode) || a.routeCode.localeCompare(b.routeCode)).map((route) => ({ ...route, ends: [...route.ends.values()].map((end) => {
+  return NextResponse.json({ plan, handoverFeedActive, chargingSyncedAt, receivingControlAvailable: receivingControls !== null, routes: [...groups.values()].sort((a, b) => routeNumber(a.routeCode) - routeNumber(b.routeCode) || a.routeCode.localeCompare(b.routeCode)).map((route) => ({ ...route, ends: [...route.ends.values()].map((end) => {
     const rows = (end.rows as { sequence: number | null; departureAt: string }[]).sort((a, b) => (a.sequence ?? Number.MAX_SAFE_INTEGER) - (b.sequence ?? Number.MAX_SAFE_INTEGER) || a.departureAt.localeCompare(b.departureAt));
     return { ...end, rows: rows.map((row, index) => ({ ...row, sequence: index + 1 })) };
   }) })) });

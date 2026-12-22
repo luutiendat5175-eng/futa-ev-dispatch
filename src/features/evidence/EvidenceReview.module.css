@@ -1,0 +1,23 @@
+.action, .picker, .camera { display: grid; gap: 0.65rem; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; }
+.action button {
+  border: 1px solid #94a3b8;
+  border-radius: 0.45rem;
+  padding: 0.5rem 0.75rem;
+  cursor: pointer;
+}
+.action button:disabled { cursor: default; opacity: 0.6; }
+.action .confirm { background: #087f77; border-color: #087f77; color: #fff; font-weight: 700; }
+.action [role='alert'] { color: #b42318; }
+.video { display: block; width: 100%; max-height: 50dvh; background: #0f172a; border-radius: 0.5rem; }
+.video[hidden] { display: none; }
+.review { display: grid; gap: 0.55rem; min-width: 0; }
+.reviewList { display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 0; padding: 0; list-style: none; }
+.reviewList li { display: grid; gap: 0.2rem; }
+.reviewList button { padding: 0.25rem; }
+.reviewList button[aria-pressed='true'] { outline: 2px solid #0d9488; }
+.reviewList img, .expanded img { display: block; }
+.expanded img { width: 100% !important; height: auto !important; max-height: 46dvh; object-fit: contain !important; }
+.locked { color: #b42318; font-weight: 700; }
+.note { white-space: pre-wrap; overflow-wrap: anywhere; }
+:global(html.dark) .locked, :global(html.dark) .action [role='alert'] { color: #fca5a5; }

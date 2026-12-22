@@ -4,6 +4,7 @@ export function earlyProofError(message: string, code?: string) {
   if (message.includes('PHOTO_OPERATION_CLOSED')) return { code: 'PHOTO_OPERATION_CLOSED', message: 'Bước chuẩn bị này đã đóng. Hãy đồng bộ và chọn lại xe; ảnh cũ vẫn được giữ.', status: 409 };
   if (message.includes('TASK_INVALID_TRANSITION')) return { code: 'STATE_CHANGED', message: 'Xe đã đổi trạng thái trên thiết bị khác. Ảnh được giữ để đối soát; hãy đồng bộ lại danh sách.', status: 409 };
   if (message.includes('TASK_NOT_FOUND')) return { code: 'STATE_CHANGED', message: 'Task không còn trong kế hoạch. Ảnh đã tải vẫn được giữ để đối soát; hãy đồng bộ lại danh sách.', status: 409 };
+  if (message.includes('TASK_RECEIVING_LOCKED')) return { code: 'TASK_RECEIVING_LOCKED', message: 'Xe đang khóa nhận. Liên hệ điều phối để kiểm tra.', status: 409 };
   if (message.includes('EMPLOYEE_ACTIVE_TASK')) return { code: 'EMPLOYEE_ACTIVE_TASK', message: 'Hãy giao/trả xe đang di chuyển trước khi nhận xe khác.', status: 409 };
   if (message.includes('ATTENDANCE_REQUIRED')) return { code: 'ATTENDANCE_REQUIRED', message: 'Bạn cần chấm công vào ca.', status: 403 };
   if (message.includes('TASK_ACTION_FORBIDDEN')) return { code: 'FORBIDDEN', message: 'Bạn không có quyền thao tác xe này.', status: 403 };

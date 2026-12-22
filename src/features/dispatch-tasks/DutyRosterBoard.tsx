@@ -8,6 +8,9 @@ import { RosterMultiFilter } from './RosterMultiFilter';
 import { rosterDepotOptions } from './rosterDepotOptions';
 import { VehicleSignalControls, updateVehicleSignal, type SignalPlan } from './VehicleSignalControls';
 import type { VehicleSignals } from '@/domain/vehicle-signals/observations';
+import type { CurrentUserContext } from '@/infrastructure/auth/getCurrentUserContext';
+import type { VehicleReceivingControl } from '@/domain/task/vehicleReceivingControl';
+import { RosterVehicleDialog } from './RosterVehicleDialog';
 import styles from './DutyRosterBoard.module.css';
 
 type Row = {
@@ -21,6 +24,9 @@ type Row = {
   chargingStation: string;
   location: string;
   taskId?: string;
+  taskStatus?: string;
+  assignedUserId: string | null;
+  receivingControl?: VehicleReceivingControl | null;
   signals?: VehicleSignals | null;
 };
 type End = { name: string; rows: Row[] };
@@ -50,7 +56,11 @@ function rosterRowClass(row: Row, handoverFeedActive: boolean) {
 export function DutyRosterBoard({ query, view = 'roster' }: { query: string; view?: 'roster' | 'balance' }) {
   const [depotFilter, setDepotFilter] = useState<string[]>([]);
   const [routes, setRoutes] = useState<Route[]>([]);
-  const [role, setRole] = useState('');
+  const [actor, setActor] = useState<CurrentUserContext | null>(null);
+  const role = actor?.role ?? '';
+  const [selectedSchedule, setSelectedSchedule] = useState<string | null>(null);
+  const [controlAvailable, setControlAvailable] = useState(false);
+  const [vehicleNotice, setVehicleNotice] = useState('');
   const [routeFilter, setRouteFilter] = useState<string[]>([]);
   const [stationFilter, setStationFilter] = useState<string[]>([]);
   const [locationFilter, setLocationFilter] = useState<string[]>([]);
@@ -82,9 +92,10 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
         setPlan(roster.plan ?? null);
         setChargingSyncedAt(roster.chargingSyncedAt ?? null);
         setHandoverFeedActive(roster.handoverFeedActive === true);
+        setControlAvailable(roster.receivingControlAvailable === true);
         if (actorResponse.ok) {
           const actor = await actorResponse.json();
-          if (active) setRole(actor?.role ?? '');
+          if (active) setActor(actor);
         }
         setError('');
       } catch (caught) {
@@ -100,6 +111,34 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
     document.addEventListener('visibilitychange', onVisible);
     return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
   }, [revision]);
+
+  useEffect(() => {
+    const refresh = () => setRevision(value => value + 1);
+    window.addEventListener('dispatch-tasks-refresh', refresh);
+    window.addEventListener('dispatch-task-updated', refresh);
+    return () => {
+      window.removeEventListener('dispatch-tasks-refresh', refresh);
+      window.removeEventListener('dispatch-task-updated', refresh);
+    };
+  }, []);
+
+  const selectedRow = selectedSchedule
+    ? routes.flatMap(route => route.ends.flatMap(end => end.rows)).find(row => row.scheduleId === selectedSchedule)
+    : undefined;
+  useEffect(() => {
+    if (selectedSchedule && !selectedRow) setSelectedSchedule(null);
+  }, [selectedSchedule, selectedRow]);
+
+  function updateReceivingControl(row: Row, control: VehicleReceivingControl) {
+    setRoutes(current => current.map(route => ({
+      ...route, ends: route.ends.map(end => ({
+        ...end, rows: end.rows.map(item => item.scheduleId === row.scheduleId ? { ...item, receivingControl: control } : item),
+      })),
+    })));
+    setSelectedSchedule(current => current === row.scheduleId ? null : current);
+    setVehicleNotice(`Đã lưu thay đổi cho xe ${row.licensePlate}.`);
+    window.dispatchEvent(new Event('dispatch-tasks-refresh'));
+  }
 
   const activePlanId = plan?.id;
   useEffect(() => {
@@ -192,6 +231,16 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
     <DepotMultiFilter options={depots} selected={depotFilter} onChange={(ids) => { setDepotFilter(ids); setExpandedGroup(null); }} />
     {view === 'roster' && (role === 'admin' || role === 'dieu_phoi') && plan && <VehicleSignalControls key={plan.id} plan={plan} reload={reload} />}
     {signalError && <p role="alert" className="dashboard-error">{signalError}</p>}
+    {view === 'roster' && vehicleNotice && <p role="status" className={styles.vehicleNotice}>{vehicleNotice}</p>}
+    {view === 'roster' && actor && selectedRow?.taskId && selectedRow.taskStatus && (
+      <RosterVehicleDialog key={selectedRow.scheduleId} actor={actor} controlAvailable={controlAvailable}
+        row={{ ...selectedRow, taskId: selectedRow.taskId, taskStatus: selectedRow.taskStatus }}
+        onClose={() => setSelectedSchedule(null)} onControlChanged={control => updateReceivingControl(selectedRow, control)}
+        onReceived={() => {
+          setSelectedSchedule(current => current === selectedRow.scheduleId ? null : current);
+          setVehicleNotice(`Đã nhận xe ${selectedRow.licensePlate} và lưu ảnh.`);
+        }} />
+    )}
     {view === 'balance' && <section className={styles.balance} aria-labelledby="roster-balance-title">
       <div className={styles.balanceHeading}>
         <div><h3 id="roster-balance-title">Cân đối xe theo vị trí</h3><p>{stationFilter.length ? stationFilter.join(', ') : 'Tất cả trạm trong phạm vi được cấp quyền'} · {detailRows.length} xe phù hợp</p></div>
@@ -214,7 +263,14 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
     </section>}
     {error && <p className="dashboard-error">{error}</p>}
     {view === 'roster' && (loading ? <p>Đang tải Bảng tài…</p> : <div className={styles.rosterScroll} role="region" aria-label="Bảng tài theo tuyến" tabIndex={0}>
-      {filtered.map((route) => <section className={`route-table ${styles.routeTable}`} key={route.routeCode}><h3>Tuyến {route.routeCode}</h3>{route.ends.map((end, endIndex) => <div key={`${end.name}-${endIndex}`}><h4>{end.name}</h4><table><thead><tr><th>STT</th><th>Giờ XB</th><th>BSX</th><th>Ưu tiên</th><th>Trạm sạc</th><th>Vị trí hiện tại</th></tr></thead><tbody>{end.rows.map((row, index) => <tr key={row.scheduleId} className={rosterRowClass(row, handoverFeedActive)}><td>{row.sequence ?? index + 1}</td><td>{formatTime(row.departureAt)}</td><td>{row.licensePlate}</td><td>Ưu tiên {row.priority}</td><td>{row.chargingStation}</td><td className={styles.signalCell}>{vehicleLocation(row)}</td></tr>)}</tbody></table></div>)}</section>)}
+      {filtered.map((route) => <section className={`route-table ${styles.routeTable}`} key={route.routeCode}><h3>Tuyến {route.routeCode}</h3>{route.ends.map((end, endIndex) => <div key={`${end.name}-${endIndex}`}><h4>{end.name}</h4><table><thead><tr><th>STT</th><th>Giờ XB</th><th>BSX</th><th>Ưu tiên</th><th>Trạm sạc</th><th>Vị trí hiện tại</th></tr></thead><tbody>{end.rows.map((row, index) => <tr key={row.scheduleId} className={rosterRowClass(row, handoverFeedActive)}><td>{row.sequence ?? index + 1}</td><td>{formatTime(row.departureAt)}</td><td>
+        {actor && row.taskId ? <button type="button" className={styles.plateButton} onClick={() => {
+          setVehicleNotice('');
+          setSelectedSchedule(row.scheduleId);
+        }}>{row.licensePlate}</button> : row.licensePlate}
+        {row.receivingControl?.locked && <span className={styles.lockLabel}>Khóa nhận</span>}
+        {row.receivingControl?.note && <span className={styles.noteIndicator}>Có ghi chú</span>}
+      </td><td>Ưu tiên {row.priority}</td><td>{row.chargingStation}</td><td className={styles.signalCell}>{vehicleLocation(row)}</td></tr>)}</tbody></table></div>)}</section>)}
       {!filtered.length && <p>Không có xe phù hợp với bộ lọc.</p>}
     </div>)}
     {view === 'roster' && buildAt && <small className={styles.signalNote}>Bản cập nhật <time dateTime={buildAt}>{formatUpdatedAt.format(new Date(buildAt))}</time>{buildVersion && ` · ${buildVersion}`}</small>}

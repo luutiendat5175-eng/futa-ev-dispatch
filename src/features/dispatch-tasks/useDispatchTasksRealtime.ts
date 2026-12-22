@@ -3,8 +3,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createClient } from '@/infrastructure/supabase/client';
 import { authFetch } from '@/infrastructure/auth/authFetch';
 import type { TaskStatus, TaskType } from '@/domain/task/taskStateMachine';
+import type { VehicleReceivingControl } from '@/domain/task/vehicleReceivingControl';
 import { patchKnownTask } from './taskRealtimeMerge';
-export interface DispatchTaskRow { id: string; task_type: TaskType; vehicle_id: string | null; assigned_profile_id: string | null; status: TaskStatus; eta_at: string | null; priority_lct_at: string | null; from_depot_id: string | null; to_station_id: string | null; completed_at: string | null; created_at: string; updated_at?: string | null; daily_plan_id?: string; vehicles?: { license_plate: string; vehicle_type_code: string | null } | null; charging_stations?: { name: string } | null; movement_mode?: 'di_doi' | 'dau_tram'; daily_vehicle_schedules?: { roster_sequence: number | null; earliest_departure_at: string | null; plan_route_ends?: { route_code: string } | null } | null }
+export interface DispatchTaskRow { id: string; task_type: TaskType; vehicle_id: string | null; assigned_profile_id: string | null; status: TaskStatus; eta_at: string | null; priority_lct_at: string | null; from_depot_id: string | null; to_station_id: string | null; completed_at: string | null; created_at: string; updated_at?: string | null; daily_plan_id?: string; vehicles?: { license_plate: string; vehicle_type_code: string | null } | null; charging_stations?: { name: string } | null; movement_mode?: 'di_doi' | 'dau_tram'; receiving_control?: VehicleReceivingControl | null; daily_vehicle_schedules?: { roster_sequence: number | null; earliest_departure_at: string | null; plan_route_ends?: { route_code: string } | null } | null }
 export function useDispatchTasksRealtime() {
   const [tasks, setTasks] = useState<DispatchTaskRow[]>([]), [loading, setLoading] = useState(true), [loadError, setError] = useState<string | null>(null), [scopeNotice, setNotice] = useState<string | null>(null), [connectionStatus, setConnection] = useState<'connecting' | 'connected' | 'error'>('connecting');
   const mounted = useRef(true), rows = useRef(tasks), plan = useRef<string | null>(null), busy = useRef(false), pendingFull = useRef(false), pendingIds = useRef(new Set<string>()), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -30,7 +31,8 @@ export function useDispatchTasksRealtime() {
         const changedPlan = body.plan?.id !== plan.current;
         updateRows(old => changedPlan ? incoming : incoming.map(row => {
           const previous = old.find(item => item.id === row.id);
-          return previous && Date.parse(previous.updated_at ?? '') > Date.parse(row.updated_at ?? '') ? previous : row;
+          return previous && Date.parse(previous.updated_at ?? '') > Date.parse(row.updated_at ?? '')
+            ? { ...previous, receiving_control: row.receiving_control } : row;
         }));
         plan.current = body.plan?.id ?? null; setNotice(body.notice ?? null);
       } else updateRows(old => {
@@ -53,6 +55,7 @@ export function useDispatchTasksRealtime() {
   useEffect(() => {
     mounted.current = true; pendingFull.current = true; void flush();
     const supabase = createClient(); let connected = false;
+    let lastReceivingChange: string | undefined;
     let patchTimer: ReturnType<typeof setTimeout> | undefined;
     let patches: Record<string, unknown>[] = [];
     const batchPatch = (record: Record<string, unknown>) => {
@@ -71,6 +74,14 @@ export function useDispatchTasksRealtime() {
       if (old && old.vehicle_id === record.vehicle_id && old.from_depot_id === record.from_depot_id && old.to_station_id === record.to_station_id && old.assigned_profile_id === record.assigned_profile_id && old.daily_plan_id === record.daily_plan_id) batchPatch(record);
       else { pendingIds.current.add(id); schedule(); }
     }).on('postgres_changes', { event: '*', schema: 'public', table: 'daily_plans' }, () => { pendingFull.current = true; schedule(); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'vehicle_shift_feed_updates' }, ({ new: record }: { new: Record<string, unknown> }) => {
+        if (!('daily_plan_id' in record) || record.daily_plan_id !== plan.current) return;
+        const changed = record.receiving_controls_changed_at;
+        if (typeof changed !== 'string' || changed === lastReceivingChange) return;
+        lastReceivingChange = changed;
+        pendingFull.current = true;
+        schedule();
+      })
       .subscribe((status: string) => {
         if (!mounted.current) return;
         if (status === 'SUBSCRIBED') { setConnection('connected'); if (connected) { pendingFull.current = true; schedule(); } connected = true; }

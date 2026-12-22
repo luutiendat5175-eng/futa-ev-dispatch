@@ -28,7 +28,7 @@ async function bootstrap() {
     create function public.record_priority_violation_for_claim(uuid,uuid) returns void language sql as $$ select $$;`);
   await pg.exec(fn('supabase/migrations/202608160019_operating_date_and_claim_repair.sql','can_access_station'));
   for (const name of ['claim_dispatch_task','transition_dispatch_task']) await pg.exec(fn('supabase/migrations/202608190023_fast_turnaround_and_attendance.sql',name));
-  for (const file of ['202612080001_google_drive_photo_index.sql','202612160001_atomic_drive_task_proof.sql','202612160002_early_photo_upload.sql','202612160003_single_photo_operation.sql','202612170001_vehicle_readiness_and_charging.sql','202612170002_automatic_shift_reports.sql','202612180001_shift_reports_display_only.sql','202612180002_refresh_roster_on_charging_updates.sql']) await pg.exec(fs.readFileSync(`supabase/migrations/${file}`,'utf8'));
+  for (const file of ['202612080001_google_drive_photo_index.sql','202612160001_atomic_drive_task_proof.sql','202612160002_early_photo_upload.sql','202612160003_single_photo_operation.sql','202612170001_vehicle_readiness_and_charging.sql','202612170002_automatic_shift_reports.sql','202612180001_shift_reports_display_only.sql','202612180002_refresh_roster_on_charging_updates.sql','202612200001_vehicle_charging_service_date.sql','202612220001_vehicle_receiving_controls.sql']) await pg.exec(fs.readFileSync(`supabase/migrations/${file}`,'utf8'));
 }
 const rpcParams = {
   get_open_photo_operation: ['p_actor_id'], open_photo_operation: ['p_actor_id','p_task_id','p_expected_status'], cancel_photo_operation: ['p_actor_id','p_operation_id'],
@@ -223,6 +223,52 @@ async function vehicleSignals(){
   console.log('PASS vehicle signals: claim, photo and confirmation without report, depot markings, return flow, deduplicated reports and sheet progress');
 }
 
+async function vehicleReceivingControl() {
+  const [driver, replacement, coordinator, outOfScope, admin] = await seed(5);
+  await pg.query("update profiles set role='dieu_phoi' where id in ($1,$2)", [coordinator.actor, outOfScope.actor]);
+  await pg.query("update profiles set role='admin' where id=$1", [admin.actor]);
+  await pg.query('delete from employee_station_base_assignments where profile_id in ($1,$2)', [outOfScope.actor, admin.actor]);
+  const setControl = async (actor, locked, note, version = null) =>
+    (await pg.query('select (public.set_vehicle_receiving_control($1,$2,$3,$4,$5)).updated_at::text as version',
+      [actor, driver.task, locked, note, version])).rows[0].version;
+  await assert.rejects(setControl(driver.actor, true, 'Kiểm tra'), /TASK_ACTION_FORBIDDEN/);
+  await assert.rejects(setControl(outOfScope.actor, true, 'Kiểm tra'), /TASK_ACTION_FORBIDDEN/);
+  const lockedAt = await setControl(coordinator.actor, true, 'Kiểm tra lốp');
+  assert.ok((await pg.query('select receiving_controls_changed_at from vehicle_shift_feed_updates where daily_plan_id=$1', [plan])).rows[0].receiving_controls_changed_at);
+  const storedControl = await pg.query('select locked,note from vehicle_receiving_controls where updated_by=$1', [coordinator.actor]);
+  assert.deepEqual(storedControl.rows[0], { locked: true, note: 'Kiểm tra lốp' });
+  await assert.rejects(setControl(admin.actor, false, ''), /RECEIVING_CONTROL_CHANGED/);
+  const blocked = await begin(driver);
+  assert.equal(blocked.body.error.code, 'TASK_RECEIVING_LOCKED');
+  await pg.query("select set_config('request.jwt.claim.sub',$1,false)", [driver.actor]);
+  await assert.rejects(pg.query('select public.claim_dispatch_task($1)', [driver.task]), /TASK_RECEIVING_LOCKED/);
+
+  const unlockedAt = await setControl(admin.actor, false, 'Kiểm tra lốp', lockedAt);
+  const proof = await upload(driver);
+  assert.equal(proof.status, 200);
+  const operationId = (await begin(driver)).body.operation.id;
+  const lockedAfterUpload = await setControl(coordinator.actor, true, 'Xe đang kiểm tra', unlockedAt);
+  const rejectedUpload = await upload(driver, 1, operationId);
+  assert.equal(rejectedUpload.body.error.code, 'TASK_RECEIVING_LOCKED');
+  const confirm = { ...confirmBody([proof.body.uploadId]), operationId };
+  const rejectedConfirm = await post(driver.actor, driver.task, 'confirm', confirm);
+  assert.equal(rejectedConfirm.body.error.code, 'TASK_RECEIVING_LOCKED');
+  assert.equal((await pg.query('select status from dispatch_tasks where id=$1', [driver.task])).rows[0].status, 'chua_sac');
+  const unlockedAgain = await setControl(admin.actor, false, 'Đã kiểm tra', lockedAfterUpload);
+  assert.equal((await post(driver.actor, driver.task, 'confirm', confirm)).status, 200);
+
+  await setControl(coordinator.actor, true, 'Khóa lượt về', unlockedAgain);
+  const outboundDelivery = await operation(driver.actor, 'POST', { taskId: driver.task, expectedStatus: 'nhan_xe_dau_ben' });
+  assert.equal(outboundDelivery.status, 200, 'A lock must not block a delivery in progress');
+  await pg.query("update dispatch_tasks set status='giao_tram_sac' where id=$1", [driver.task]);
+  const blockedReturn = await operation(replacement.actor, 'POST', { taskId: driver.task, expectedStatus: 'giao_tram_sac' });
+  assert.equal(blockedReturn.body.error.code, 'TASK_RECEIVING_LOCKED');
+  await assert.rejects(pg.query("update dispatch_tasks set status='nhan_tram_sac' where id=$1", [driver.task]), /TASK_RECEIVING_LOCKED/);
+  const privilege = await pg.query("select has_function_privilege('authenticated','public.set_vehicle_receiving_control(uuid,uuid,boolean,text,timestamptz)','execute') allowed");
+  assert.equal(privilege.rows[0].allowed, false);
+  console.log('PASS receiving controls: permissions, station scope, stale settings, locked photos/confirmation, legacy claim, outbound delivery, station pickup');
+}
+
 async function vehicleSignalImports(){
   const XLSX=require('xlsx');
   const driver=randomUUID(), stationId=randomUUID(), manager=randomUUID(), planId=randomUUID();
@@ -312,7 +358,14 @@ async function main(){
     catch(error){res.writeHead(500);res.end(JSON.stringify({error:error.message}));}
   }));
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));base=`http://127.0.0.1:${server.address().port}`;
-  try{await faults();await vehicleSignals();await vehicleSignalImports();if(!process.argv.includes('--faults-only'))for(const n of [20,30,100])for(const count of [1,5])await scenario(n,count);}
+  try {
+    if (process.argv.includes('--receiving-only')) {
+      await vehicleReceivingControl();
+    } else {
+      await faults(); await vehicleReceivingControl(); await vehicleSignals(); await vehicleSignalImports();
+      if (!process.argv.includes('--faults-only')) for (const n of [20,30,100]) for (const count of [1,5]) await scenario(n,count);
+    }
+  }
   finally{await new Promise(resolve=>server.close(resolve));await pg.close();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

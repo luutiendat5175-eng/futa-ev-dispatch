@@ -31,6 +31,7 @@ export async function POST(_request: Request, context: RouteContext<'/api/v1/tas
   });
 
   if (claimError) {
+    if (claimError.message.includes('TASK_RECEIVING_LOCKED')) return error('TASK_RECEIVING_LOCKED', 'Xe đang khóa nhận. Liên hệ điều phối để kiểm tra.', 409);
     const isUnavailable = claimError.message.includes('TASK_NOT_AVAILABLE');
     const isMoving = claimError.message.includes('EMPLOYEE_ACTIVE_TASK');
     const cooldown = claimError.message.match(/EMPLOYEE_RECEIVE_COOLDOWN:(\d+)/)?.[1];

@@ -112,3 +112,42 @@
 :global(html.dark) tr.reportedShift td:first-child {
   box-shadow: inset 4px 0 #fbbf24;
 }
+.plateButton {
+  padding: 0.2rem;
+  margin: -0.2rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 750;
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+  cursor: pointer;
+}
+.lockLabel { display: block; margin-top: 0.3rem; color: #b42318; font-size: 0.8rem; font-weight: 700; }
+.noteIndicator { display: block; margin-top: 0.2rem; font-size: 0.75rem; }
+.vehicleDialog {
+  box-sizing: border-box;
+  width: min(100% - 1.5rem, 35rem);
+  max-height: 92dvh;
+  margin: auto;
+  padding: 1rem;
+  overflow: auto;
+  border: 1px solid #94a3b8;
+  border-radius: 0.75rem;
+  color: CanvasText;
+  background: Canvas;
+}
+.vehicleDialog::backdrop { background: rgb(15 23 42 / 60%); }
+.dialogHeader { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.6rem; }
+.dialogHeader h2, .dialogHeader p { margin: 0 0 0.25rem; }
+.dialogHeader button, .saveControl { border: 1px solid #94a3b8; border-radius: 0.45rem; padding: 0.45rem 0.75rem; cursor: pointer; }
+.controlForm { display: grid; gap: 0.55rem; }
+.lockField { display: flex; align-items: center; gap: 0.5rem; font-weight: 700; padding-block: 0.35rem; }
+.controlForm textarea { width: 100%; font: inherit; box-sizing: border-box; resize: vertical; }
+.saveControl { justify-self: start; background: #087f77; color: #fff; font-weight: 700; }
+.saveControl:disabled { cursor: default; opacity: 0.55; }
+.receivingNote { white-space: pre-wrap; overflow-wrap: anywhere; }
+.vehicleNotice { margin: 0.5rem 0; font-weight: 650; }
+:global(html.dark) .vehicleDialog { color: #f8fafc; background: #152235; }
+:global(html.dark) .lockLabel { color: #fca5a5; }

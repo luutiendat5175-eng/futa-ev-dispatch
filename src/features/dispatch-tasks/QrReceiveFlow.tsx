@@ -5,8 +5,9 @@ import { QrScanner } from '@/components/qr/QrScanner';
 import { authFetch } from '@/infrastructure/auth/authFetch';
 import { TaskProofAction } from './TaskProofAction';
 import type { UserRole } from '@/domain/task/taskStateMachine';
+import { isReceivingStage, type VehicleReceivingControl } from '@/domain/task/vehicleReceivingControl';
 
-type Task = { id: string; status: string; assignedUserId: string | null; licensePlate: string; routeCode: string; routeEndName: string; sequence: number | null; priority: number | null; departureAt: string | null };
+type Task = { id: string; status: string; assignedUserId: string | null; licensePlate: string; routeCode: string; routeEndName: string; sequence: number | null; priority: number | null; departureAt: string | null; receivingControl?: VehicleReceivingControl | null };
 const time = (value: string | null) => value ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' }).format(new Date(value)) : '—';
 
 export function QrReceiveFlow({ actor }: { actor: { userId: string; role: UserRole; fullName: string } | null }) {
@@ -23,10 +24,12 @@ export function QrReceiveFlow({ actor }: { actor: { userId: string; role: UserRo
       <div className="qr-plate-line"><h2>{task.licensePlate}</h2><b className="qr-priority">Ưu tiên {task.priority ?? '—'}</b></div>
       <p>Tuyến {task.routeCode} · {task.routeEndName}</p>
       <p>STT bảng tài: <b>{task.sequence ?? '—'}</b> · Giờ xuất bến: <b>{time(task.departureAt)}</b></p>
-      {task.status === 'chua_sac' && !task.assignedUserId ? (confirmed ?
-        <TaskProofAction taskId={task.id} status={task.status} assignedUserId={task.assignedUserId} actor={actor} vehiclePlate={task.licensePlate} startPhotoPicker autoOpenCamera claimOnSubmit onSuccess={() => { setTask(null); setMessage('Đã nhận xe và lưu ảnh.'); }} /> :
+      {task.receivingControl?.locked && isReceivingStage(task.status) ?
+        <TaskProofAction taskId={task.id} status={task.status} assignedUserId={task.assignedUserId} actor={actor} vehiclePlate={task.licensePlate} receivingControl={task.receivingControl} /> :
+        (task.status === 'chua_sac' && (!task.assignedUserId || task.assignedUserId === actor?.userId)) || task.status === 'giao_tram_sac' ? (confirmed ?
+        <TaskProofAction taskId={task.id} status={task.status} assignedUserId={task.assignedUserId} actor={actor} vehiclePlate={task.licensePlate} receivingControl={task.receivingControl} startPhotoPicker autoOpenCamera onSuccess={() => { setTask(null); setMessage('Đã nhận xe và lưu ảnh.'); }} /> :
         <div className="qr-confirm-actions"><button className="qr-scan-button" onClick={() => setConfirmed(true)}>Đúng xe, chuẩn bị ảnh</button><button onClick={scanAgain}>Hủy / quét lại</button></div>) :
-        task.assignedUserId === actor?.userId ? <TaskProofAction taskId={task.id} status={task.status} assignedUserId={task.assignedUserId} actor={actor} vehiclePlate={task.licensePlate} startPhotoPicker /> : <p>Task đã được nhận bởi nhân viên khác.</p>}
+        task.assignedUserId === actor?.userId ? <TaskProofAction taskId={task.id} status={task.status} assignedUserId={task.assignedUserId} actor={actor} vehiclePlate={task.licensePlate} receivingControl={task.receivingControl} startPhotoPicker /> : <p>Task đã được nhận bởi nhân viên khác.</p>}
     </div></div>}
   </div>;
 }

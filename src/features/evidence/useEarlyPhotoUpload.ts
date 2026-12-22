@@ -10,7 +10,7 @@ async function limited<T>(run: () => Promise<T>): Promise<T> {
   await new Promise<void>(resolve => { if (active < 2) { active++; resolve(); } else waiting.push(resolve); });
   try { return await run(); } finally { const next = waiting.shift(); if (next) next(); else active--; }
 }
-export function useEarlyPhotoUpload(scope: string, taskId: string, status: string, files: File[], getPrepared: () => Promise<Prepared>, operationId: string | null) {
+export function useEarlyPhotoUpload(scope: string, taskId: string, status: string, files: File[], getPrepared: () => Promise<Prepared>, operationId: string | null, autoUpload = true) {
   const jobs = useRef(new WeakMap<File, Promise<string>>()), contextKey = useRef(scope), mounted = useRef(true);
   const selection = useRef(files);
   const [notice, setNotice] = useState(''), [error, setError] = useState(''), [readyCount, setReadyCount] = useState(0);
@@ -65,9 +65,9 @@ export function useEarlyPhotoUpload(scope: string, taskId: string, status: strin
     return settled.map(row => (row as PromiseFulfilledResult<string>).value);
   }, [scope, taskId, status, files, getPrepared, operationId]);
   useEffect(() => {
-    if (!files.length || !operationId) return;
+    if (!autoUpload || !files.length || !operationId) return;
     void ensureUploaded().catch(() => undefined);
-  }, [ensureUploaded, files.length, operationId]);
+  }, [ensureUploaded, files.length, operationId, autoUpload]);
   async function forgetStaleReceipts() {
     jobs.current = new WeakMap();
     await Promise.all(files.map(async file => forgetReceipt(`${scope}:photo:${await photoKey(file)}`)));

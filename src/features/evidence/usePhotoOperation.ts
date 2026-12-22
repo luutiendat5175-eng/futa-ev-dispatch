@@ -34,7 +34,12 @@ export function usePhotoOperation(actorId: string | undefined) {
     publish(key, { loading: true, error: '', notice: '' });
     try {
       const response = await authFetch('/api/v1/photo-operation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId, expectedStatus }) }), data = await response.json();
-      if (!response.ok) throw new Error(data.error?.message ?? 'Không mở được bước chuẩn bị.');
+      if (!response.ok) {
+        if (data.error?.code === 'STATE_CHANGED' || data.error?.code === 'TASK_RECEIVING_LOCKED') {
+          window.dispatchEvent(new Event('dispatch-tasks-refresh'));
+        }
+        throw new Error(data.error?.message ?? 'Không mở được bước chuẩn bị.');
+      }
       changed(key, { operation: data.operation, loading: false, loaded: true, error: '' }); return true;
     } catch (error) {
       await load(key);
