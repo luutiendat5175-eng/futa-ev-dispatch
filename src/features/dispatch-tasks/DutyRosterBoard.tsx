@@ -1,4 +1,6 @@
 'use client';
+import type { TaskRouting } from '@/domain/operating-plans/routing';
+
 
 import { useEffect, useMemo, useState } from 'react';
 import { authFetch } from '@/infrastructure/auth/authFetch';
@@ -27,6 +29,7 @@ type Row = {
   taskStatus?: string;
   assignedUserId: string | null;
   receivingControl?: VehicleReceivingControl | null;
+  routing?: TaskRouting;
   signals?: VehicleSignals | null;
 };
 type End = { name: string; rows: Row[] };

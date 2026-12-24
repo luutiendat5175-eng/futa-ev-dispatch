@@ -29,6 +29,12 @@ async function bootstrap() {
   await pg.exec(fn('supabase/migrations/202608160019_operating_date_and_claim_repair.sql','can_access_station'));
   for (const name of ['claim_dispatch_task','transition_dispatch_task']) await pg.exec(fn('supabase/migrations/202608190023_fast_turnaround_and_attendance.sql',name));
   for (const file of ['202612080001_google_drive_photo_index.sql','202612160001_atomic_drive_task_proof.sql','202612160002_early_photo_upload.sql','202612160003_single_photo_operation.sql','202612170001_vehicle_readiness_and_charging.sql','202612170002_automatic_shift_reports.sql','202612180001_shift_reports_display_only.sql','202612180002_refresh_roster_on_charging_updates.sql','202612200001_vehicle_charging_service_date.sql','202612220001_vehicle_receiving_controls.sql']) await pg.exec(fs.readFileSync(`supabase/migrations/${file}`,'utf8'));
+  if (process.env.TEST_OPERATING_PLANS === '1') {
+    await pg.exec('alter table daily_vehicle_schedules add column if not exists roster_sequence integer');
+    for (const file of ['202608140011_versioned_overnight_plan_config.sql','202608150012_loop_route_end_keys.sql','202612220003_multiple_operating_plans.sql']) {
+      await pg.exec(fs.readFileSync(`supabase/migrations/${file}`, 'utf8'));
+    }
+  }
 }
 const rpcParams = {
   get_open_photo_operation: ['p_actor_id'], open_photo_operation: ['p_actor_id','p_task_id','p_expected_status'], cancel_photo_operation: ['p_actor_id','p_operation_id'],
@@ -362,7 +368,10 @@ async function main(){
     if (process.argv.includes('--receiving-only')) {
       await vehicleReceivingControl();
     } else {
-      await faults(); await vehicleReceivingControl(); await vehicleSignals(); await vehicleSignalImports();
+      await faults(); await vehicleReceivingControl(); await vehicleSignals();
+      // This mode exercises receipts, evidence and capacity against the new PA
+      // ledger. Spreadsheet/Sheets transport is a separate fixture suite.
+      if (process.env.TEST_OPERATING_PLANS !== '1') await vehicleSignalImports();
       if (!process.argv.includes('--faults-only')) for (const n of [20,30,100]) for (const count of [1,5]) await scenario(n,count);
     }
   }

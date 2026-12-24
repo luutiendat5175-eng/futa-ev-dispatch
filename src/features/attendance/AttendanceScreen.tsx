@@ -3,15 +3,34 @@
 import { useEffect, useRef, useState } from 'react';
 import { authFetch } from '@/infrastructure/auth/authFetch';
 import { useEvidencePreparation } from '@/features/evidence/useEvidencePreparation';
+import { downloadWorkbook } from '@/shared/spreadsheets/downloadWorkbook';
 
 type Session = { id: string; profile_id: string; checked_in_at: string; checked_out_at: string | null; profiles: { full_name: string; employee_code: string; role: string } | null };
 const time = (value: string) => new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
-function exportCsv(sessions: Session[]) { const rows = [['Nhân viên', 'MSNV', 'Vào ca', 'Ra ca'], ...sessions.map((session) => [session.profiles?.full_name ?? '', session.profiles?.employee_code ?? '', time(session.checked_in_at), session.checked_out_at ? time(session.checked_out_at) : 'Đang làm việc'])]; const csv = rows.map((row) => row.map((value) => `"${value.replaceAll('"', '""')}"`).join(',')).join('\r\n'); const url = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' })); const anchor = document.createElement('a'); anchor.href = url; anchor.download = `cham-cong-${new Date().toISOString().slice(0, 10)}.csv`; anchor.click(); URL.revokeObjectURL(url); }
 
 export function AttendanceScreen() {
+  const [serviceDate, setServiceDate] = useState('');
+  const [active, setActive] = useState<Pick<Session, 'id' | 'checked_in_at'> | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]); const [actor, setActor] = useState(''); const [actorName, setActorName] = useState(''); const [actorRole, setActorRole] = useState(''); const [q, setQ] = useState(''); const [notice, setNotice] = useState(''); const [busy, setBusy] = useState(false); const [photos, setPhotos] = useState<File[]>([]); const cameraInput = useRef<HTMLInputElement>(null); const uploadInput = useRef<HTMLInputElement>(null);
-  const load = () => authFetch(`/api/v1/attendance${q ? `?q=${encodeURIComponent(q)}` : ''}`).then((response) => response.json()).then((data) => { setSessions(data.sessions ?? []); setActor(data.actorId ?? ''); setActorName(data.actorName ?? ''); setActorRole(data.actorRole ?? ''); });
-  useEffect(() => { void load(); }, [q]); const active = sessions.find((session) => session.profile_id === actor && !session.checked_out_at);
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (serviceDate) params.set('serviceDate', serviceDate);
+  const load = () => authFetch(`/api/v1/attendance?${params}`).then(async response => {
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error?.message ?? 'Không tải được chấm công.');
+    setSessions(data.sessions ?? []); setActor(data.actorId ?? ''); setActorName(data.actorName ?? ''); setActorRole(data.actorRole ?? '');
+    setActive(data.activeSession ?? null);
+    if (!serviceDate && data.plan) setServiceDate(data.plan.service_date);
+  }).catch(error => setNotice(error instanceof Error ? error.message : 'Không tải được chấm công.'));
+  useEffect(() => { void load(); }, [q, serviceDate]);
+  async function exportExcel() {
+    if (exporting) return;
+    setExporting(true);
+    try { await downloadWorkbook(`/api/v1/attendance/export?${params}`, `cham-cong-${serviceDate}.xlsx`); }
+    catch (error) { setNotice(error instanceof Error ? error.message : 'Không xuất được Excel.'); }
+    finally { setExporting(false); }
+  }
   const { getPrepared } = useEvidencePreparation(photos, actorName || 'Nhân viên', active ? 'Chấm công ra ca' : 'Chấm công vào ca');
   const submit = async (action: 'in' | 'out') => {
     if (!photos.length) { setNotice('Hãy chọn ít nhất một ảnh trước khi chấm công.'); return; }
@@ -24,5 +43,5 @@ export function AttendanceScreen() {
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Không thể chấm công.'); } finally { setBusy(false); }
   };
   const addPhotos = (selected: FileList | null) => { if (selected?.length) setPhotos((old) => [...old, ...Array.from(selected)].slice(0, 5)); };
-  return <main className="attendance-page"><header><div><h1>Chấm công</h1><p>Vào/ra ca bắt buộc có ảnh, thời gian và định vị GPS.</p></div><button className="primary" disabled={busy} onClick={() => void submit(active ? 'out' : 'in')}>{busy ? 'Đang ghi nhận…' : active ? 'Ra ca' : 'Vào ca'}</button></header><div className="attendance-tools"><input value={q} onChange={(event) => setQ(event.target.value)} placeholder="Tìm tên hoặc MSNV…"/>{actorRole !== 'lai_xe' && <button onClick={() => exportCsv(sessions)}>Xuất dữ liệu</button>}</div><div className="attendance-photo"><input ref={cameraInput} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => addPhotos(event.target.files)}/><input ref={uploadInput} className="visually-hidden" type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(event) => addPhotos(event.target.files)}/><div className="photo-actions"><button type="button" onClick={() => cameraInput.current?.click()}>Chụp ảnh</button><button type="button" onClick={() => uploadInput.current?.click()}>Chọn / tải ảnh</button></div><span>{photos.length ? `Đã chọn ${photos.length} ảnh` : 'Chọn hoặc tải ảnh chấm công (ít nhất 1)'}</span></div>{notice && <p className="attendance-notice">{notice}</p>}<section className="attendance-summary"><strong>{active ? 'Đang trong ca' : 'Chưa vào ca'}</strong><span>{active ? `Bắt đầu ${time(active.checked_in_at)}` : 'Chọn ảnh, bật GPS rồi bấm “Vào ca”.'}</span></section><section className="attendance-list"><h2>Lịch sử chấm công</h2>{sessions.map((session) => <article key={session.id}><strong>{session.profiles?.full_name ?? '—'} <small>· {session.profiles?.employee_code}</small></strong><span>Vào: {time(session.checked_in_at)}</span><span>{session.checked_out_at ? `Ra: ${time(session.checked_out_at)}` : 'Đang làm việc'}</span></article>)}{!sessions.length && <p>Chưa có phiên làm việc.</p>}</section></main>;
+  return <main className="attendance-page"><header><div><h1>Chấm công</h1><p>Vào/ra ca bắt buộc có ảnh, thời gian và định vị GPS.</p></div><button className="primary" disabled={busy} onClick={() => void submit(active ? 'out' : 'in')}>{busy ? 'Đang ghi nhận…' : active ? 'Ra ca' : 'Vào ca'}</button></header><div className="attendance-tools"><input value={q} onChange={(event) => setQ(event.target.value)} placeholder="Tìm tên hoặc MSNV…"/>{actorRole && actorRole !== 'lai_xe' && <><input type="date" aria-label="Ngày vận doanh" value={serviceDate} onChange={event => setServiceDate(event.target.value)} /><button disabled={exporting} onClick={() => void exportExcel()}>{exporting ? 'Đang xuất…' : 'Xuất Excel'}</button></>}</div><div className="attendance-photo"><input ref={cameraInput} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => addPhotos(event.target.files)}/><input ref={uploadInput} className="visually-hidden" type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(event) => addPhotos(event.target.files)}/><div className="photo-actions"><button type="button" onClick={() => cameraInput.current?.click()}>Chụp ảnh</button><button type="button" onClick={() => uploadInput.current?.click()}>Chọn / tải ảnh</button></div><span>{photos.length ? `Đã chọn ${photos.length} ảnh` : 'Chọn hoặc tải ảnh chấm công (ít nhất 1)'}</span></div>{notice && <p className="attendance-notice">{notice}</p>}<section className="attendance-summary"><strong>{active ? 'Đang trong ca' : 'Chưa vào ca'}</strong><span>{active ? `Bắt đầu ${time(active.checked_in_at)}` : 'Chọn ảnh, bật GPS rồi bấm “Vào ca”.'}</span></section><section className="attendance-list"><h2>Lịch sử chấm công</h2>{sessions.map((session) => <article key={session.id}><strong>{session.profiles?.full_name ?? '—'} <small>· {session.profiles?.employee_code}</small></strong><span>Vào: {time(session.checked_in_at)}</span><span>{session.checked_out_at ? `Ra: ${time(session.checked_out_at)}` : 'Đang làm việc'}</span></article>)}{!sessions.length && <p>Chưa có phiên làm việc.</p>}</section></main>;
 }

@@ -2,10 +2,12 @@ import { NextResponse } from 'next/server';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 import { loadReceivingControls } from '@/infrastructure/vehicle-signals/receivingControls';
+import { assignedStationIds } from '@/infrastructure/operating-plans/stationAccess';
 
-const TASK_SELECT = 'id,daily_plan_id,updated_at,task_type,status,eta_at,priority_lct_at,vehicle_id,assigned_profile_id,from_depot_id,to_station_id,vehicles(license_plate,vehicle_type_code),depots(name,x,y),charging_stations(name,x,y),daily_vehicle_schedules(roster_sequence,earliest_departure_at,plan_route_ends(route_code,route_end_name))';
+const TASK_SELECT = 'id,daily_plan_id,updated_at,task_type,status,routing,eta_at,priority_lct_at,vehicle_id,assigned_profile_id,from_depot_id,to_station_id,vehicles(license_plate,vehicle_type_code),depots(name,x,y),charging_stations(name,x,y),daily_vehicle_schedules(roster_sequence,earliest_departure_at,plan_route_ends(route_code,route_end_name))';
 const normalizePlace = (value: string | null | undefined) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').replace(/[^a-z0-9]/gi, '').toLowerCase();
 function dispatchMode(task: any) {
+  if (task.routing?.origin_station_id || task.routing?.transfer_station_id) return 'di_doi';
   const depot = task.depots; const station = task.charging_stations;
   if (!depot || !station) return 'di_doi';
   const sameName = normalizePlace(depot.name) === normalizePlace(station.name);
@@ -26,15 +28,13 @@ export async function GET(request: Request) {
   }
   const db = createServiceRoleClient();
   const restricted = ['lai_xe', 'dieu_phoi'].includes(actor.role);
-  const [planResult, assignmentsResult] = await Promise.all([
-    db.from('daily_plans').select('id,service_date').order('service_date', { ascending: false }).limit(1).maybeSingle(),
-    restricted ? db.from('employee_station_base_assignments').select('charging_station_id').eq('profile_id', actor.userId).eq('is_active', true) : Promise.resolve({ data: [] as { charging_station_id: string }[], error: null }),
-  ]);
+  const planResult = await db.from('daily_plans').select('id,service_date,source_name').order('service_date', { ascending: false }).limit(1).maybeSingle();
   if (planResult.error) return NextResponse.json({ error: { code: 'PLAN_QUERY_FAILED', message: planResult.error.message } }, { status: 500 });
-  if (assignmentsResult.error) return NextResponse.json({ error: { code: 'ASSIGNMENT_QUERY_FAILED', message: assignmentsResult.error.message } }, { status: 500 });
   if (!planResult.data) return NextResponse.json({ tasks: [], plan: null, scope: { mode: 'all', stationIds: [] } });
 
-  const stationIds = (assignmentsResult.data ?? []).map((row: { charging_station_id: string }) => row.charging_station_id);
+  let stationIds: string[] = [];
+  try { if (restricted) stationIds = await assignedStationIds(db, actor.userId, planResult.data.id); }
+  catch { return NextResponse.json({ error: { message: 'Không tải được phân công trạm.' } }, { status: 503 }); }
   let query = db.from('dispatch_tasks').select(TASK_SELECT).eq('daily_plan_id', planResult.data.id).neq('status', 'qua_han').order('priority_lct_at', { ascending: true, nullsFirst: false }).order('id');
   if (ids.length) query = query.in('id', ids);
   if (restricted) {

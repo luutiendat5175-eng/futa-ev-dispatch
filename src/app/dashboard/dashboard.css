@@ -29,3 +29,4 @@
 .task-card.task-card-locked { background: #edf2f7; color: #526175; }
 .task-card-locked .task-plate, html.dark .task-card-locked .task-plate { color: inherit; }
 html.dark .task-card.task-card-locked { background: #243247; color: #bdcadc; }
+.task-destination { display: block; margin: 0.3rem 0; overflow-wrap: anywhere; font-size: 0.85rem; }

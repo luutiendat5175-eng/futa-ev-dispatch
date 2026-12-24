@@ -6,7 +6,7 @@ import * as XLSX from "xlsx";
 import { fetchAllPages } from "@/infrastructure/supabase/fetchAllPages";
 
 export const runtime = "nodejs";
-export async function GET() {
+export async function GET(request: Request) {
   const actor = await getCurrentUserContext();
   if (!canPerform(actor.role, "import_bang_tuyen_sheet"))
     return NextResponse.json(
@@ -14,13 +14,15 @@ export async function GET() {
       { status: 403 },
     );
   const db = createServiceRoleClient();
-  const { data: configs, error: configError } = await db
+  const configId = new URL(request.url).searchParams.get('configId');
+  let configQuery = db
     .from("overnight_plan_configs")
-    .select("id,version,effective_from,status,source_name,activated_at")
-    .eq("status", "active")
+    .select("id,name,version,effective_from,status,source_name,activated_at")
     .order("effective_from", { ascending: false })
     .order("version", { ascending: false })
     .limit(1);
+  configQuery = configId ? configQuery.eq('id', configId) : configQuery.eq('status', 'active');
+  const { data: configs, error: configError } = await configQuery;
   const config = configs?.[0];
   if (configError)
     return NextResponse.json(
@@ -36,7 +38,7 @@ export async function GET() {
     db
       .from("overnight_plan_config_ends")
       .select(
-        "route_code,route_name,route_end_name,planned_vehicle_count,mobilization_minutes,buffer_minutes,note,depots(name),charging_stations(name)",
+        "route_code,route_name,route_end_name,planned_vehicle_count,mobilization_minutes,buffer_minutes,note,outbound_km,return_km,depots(name),charging_stations(name)",
       )
       .eq("config_id", config.id)
       .order("route_code")
@@ -53,6 +55,8 @@ export async function GET() {
     "Thời gian huy động (phút)": row.mobilization_minutes,
     "Buffer (phút)": row.buffer_minutes,
     "Ghi chú": row.note ?? "",
+    "Cự ly bãi → trạm (km)": row.outbound_km ?? "",
+    "Cự ly trạm → bãi (km)": row.return_km ?? "",
   }));
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(
@@ -60,10 +64,21 @@ export async function GET() {
     XLSX.utils.json_to_sheet(rows),
     "PA đậu đêm",
   );
+  const transfers = await fetchAllPages<any>((from, to) => db.from('overnight_plan_transfers')
+    .select('distance_km,travel_minutes,from_station_id,to_station_id').eq('config_id', config.id)
+    .order('from_station_id').order('to_station_id').range(from, to));
+  const { data: stations, error: stationError } = await db.from('charging_stations').select('id,name');
+  if (stationError) return NextResponse.json({ error: { message: 'Không tải được danh mục trạm để xuất PA.' } }, { status: 500 });
+  const names = new Map<string,string>((stations ?? []).map((station: { id: string; name: string }) => [station.id,station.name]));
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['Trạm đi', 'Trạm đến', 'Cự ly (km)', 'Thời gian di chuyển (phút)'],
+    ...transfers.map(row => [names.get(row.from_station_id) ?? '', names.get(row.to_station_id) ?? '', row.distance_km, row.travel_minutes]),
+  ]), 'Điều chuyển trạm');
   XLSX.utils.book_append_sheet(
     workbook,
     XLSX.utils.json_to_sheet([
       {
+        "Phương án": config.name,
         "Phiên bản": config.version,
         "Hiệu lực từ": config.effective_from,
         "Trạng thái": config.status,

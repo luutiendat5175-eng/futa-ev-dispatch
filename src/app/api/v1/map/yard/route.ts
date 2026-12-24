@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
+import { assignedStationIds } from '@/infrastructure/operating-plans/stationAccess';
 
 export async function GET() {
   try {
@@ -13,7 +14,8 @@ export async function GET() {
     ]);
     if (planResult.error) throw planResult.error;
     if (assignmentsResult.error) throw assignmentsResult.error;
-    const permitted = restricted ? new Set((assignmentsResult.data ?? []).map((row: { charging_station_id: string }) => row.charging_station_id)) : null;
+    const permitted = restricted ? new Set(planResult.data ? await assignedStationIds(db, actor.userId, planResult.data.id)
+      : (assignmentsResult.data ?? []).map((row: { charging_station_id: string }) => row.charging_station_id)) : null;
     let stationQuery = db.from('charging_stations').select('id,name,x,y');
     if (permitted) stationQuery = permitted.size ? stationQuery.in('id', [...permitted]) : stationQuery.in('id', ['00000000-0000-0000-0000-000000000000']);
     const { data: stations, error: stationError } = await stationQuery;
@@ -22,7 +24,7 @@ export async function GET() {
     const plan = planResult.data;
     const [{ data: ends, error: endError }, { data: events, error: eventError }] = await Promise.all([
       plan && stationIds.length ? db.from('plan_route_ends').select('overnight_depot_id').eq('daily_plan_id', plan.id).in('charging_station_id', stationIds) : Promise.resolve({ data: [], error: null }),
-      plan && stationIds.length ? db.from('task_events').select('id,occurred_at,to_status,actor_profile_id,profiles!task_events_actor_profile_id_fkey(full_name),dispatch_tasks!inner(daily_plan_id,to_station_id,from_depot_id,vehicles(license_plate))').eq('dispatch_tasks.daily_plan_id', plan.id).in('dispatch_tasks.to_station_id', stationIds).order('occurred_at', { ascending: false }).limit(1000) : Promise.resolve({ data: [], error: null }),
+      plan && stationIds.length ? db.from('task_events').select('id,occurred_at,to_status,actor_profile_id,metadata,profiles!task_events_actor_profile_id_fkey(full_name),dispatch_tasks!inner(daily_plan_id,to_station_id,from_depot_id,status,assigned_profile_id,routing,vehicles(license_plate))').eq('dispatch_tasks.daily_plan_id', plan.id).in('dispatch_tasks.to_station_id', stationIds).order('occurred_at', { ascending: false }).limit(1000) : Promise.resolve({ data: [], error: null }),
     ]);
     if (endError) throw endError;
     if (eventError) throw eventError;
@@ -42,7 +44,10 @@ export async function GET() {
     const lateEventIds = new Map((alerts ?? []).map((alert: { task_event_id: string; due_at: string }) => [alert.task_event_id, alert.due_at]));
     const staffLocations = [...latestByEmployee.values()].flatMap((event) => {
       const task = event.dispatch_tasks;
-      const common = { vehiclePlate: task?.vehicles?.license_plate ?? '—', employeeName: event.profiles?.full_name ?? '—', occurredAt: event.occurred_at, stationId: task?.to_station_id, depotId: task?.from_depot_id };
+      const snapshot = event.metadata?.route_snapshot;
+      const live = ['nhan_xe_dau_ben', 'nhan_tram_sac'].includes(task?.status) && task.assigned_profile_id === event.actor_profile_id;
+      const routing = live ? task?.routing : snapshot?.routing;
+      const common = { originStationId: event.to_status === 'nhan_xe_dau_ben' ? routing?.origin_station_id : undefined, vehiclePlate: task?.vehicles?.license_plate ?? '—', employeeName: event.profiles?.full_name ?? '—', occurredAt: event.occurred_at, stationId: live ? task?.to_station_id : snapshot?.station_id ?? task?.to_station_id, depotId: snapshot?.depot_id ?? task?.from_depot_id };
       const withAlert = { ...common, isLate: lateEventIds.has(event.id), dueAt: lateEventIds.get(event.id) };
       if (event.to_status === 'nhan_xe_dau_ben') return [{ ...withAlert, kind: 'outbound' }];
       if (['giao_tram_sac', 'doi_sac'].includes(event.to_status)) return [{ ...withAlert, kind: 'station' }];

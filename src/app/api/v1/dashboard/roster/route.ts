@@ -3,13 +3,15 @@ import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 import { loadVehicleSignals, readSignalPages, signalSchemaMissing } from '@/infrastructure/vehicle-signals/data';
 import { loadReceivingControls } from '@/infrastructure/vehicle-signals/receivingControls';
+import { assignedStationIds } from '@/infrastructure/operating-plans/stationAccess';
+import type { TaskRouting } from '@/domain/operating-plans/routing';
 
 type ScheduleRow = {
   id: string; vehicle_id: string; earliest_departure_at: string; lct_at: string; roster_sequence: number | null; plan_route_end_id: string;
   plan_route_ends: { route_code: string; route_name: string; route_end_name: string; charging_station_id: string; overnight_depot_id: string | null; depots: { name: string } | null; charging_stations: { name: string } | null } | null;
   vehicles: { license_plate: string } | null;
 };
-type TaskRow = { id: string; daily_vehicle_schedule_id: string | null; status: string; updated_at: string; assigned_profile_id: string | null };
+type TaskRow = { id: string; daily_vehicle_schedule_id: string | null; status: string; updated_at: string; assigned_profile_id: string | null; to_station_id: string; routing: TaskRouting; charging_stations: { name: string } | null };
 
 export async function GET() {
   let actor;
@@ -19,22 +21,20 @@ export async function GET() {
   }
   try {
   const db = createServiceRoleClient();
-  const { data: plan, error: planError } = await db.from('daily_plans').select('id,service_date').order('service_date', { ascending: false }).limit(1).maybeSingle();
+  const { data: plan, error: planError } = await db.from('daily_plans').select('id,service_date,source_name').order('service_date', { ascending: false }).limit(1).maybeSingle();
   if (signalSchemaMissing(planError)) return NextResponse.json({ error: { message: 'Cần chạy migration 202612170001 để hiển thị trạng thái xe.' } }, { status: 503 });
   if (planError) throw planError;
   if (!plan) return NextResponse.json({ routes: [] });
   const [schedules, tasks, { handoverFeedActive, signalFor }, receivingControls] = await Promise.all([
     readSignalPages<ScheduleRow>((a,b) => db.from('daily_vehicle_schedules').select('id,vehicle_id,earliest_departure_at,lct_at,roster_sequence,plan_route_end_id,plan_route_ends(route_code,route_name,route_end_name,charging_station_id,overnight_depot_id,depots(name),charging_stations(name)),vehicles(license_plate)').eq('daily_plan_id', plan.id).order('id').range(a,b)),
-    readSignalPages<TaskRow>((a,b) => db.from('dispatch_tasks').select('id,daily_vehicle_schedule_id,status,updated_at,assigned_profile_id').eq('daily_plan_id', plan.id).eq('task_type','di_chuyen').neq('status','qua_han').order('id').range(a,b)),
+    readSignalPages<TaskRow>((a,b) => db.from('dispatch_tasks').select('id,daily_vehicle_schedule_id,status,updated_at,assigned_profile_id,to_station_id,routing,charging_stations(name)').eq('daily_plan_id', plan.id).eq('task_type','di_chuyen').neq('status','qua_han').order('id').range(a,b)),
     loadVehicleSignals(plan.id, plan.service_date),
     loadReceivingControls(db, plan.id),
   ]);
 
   let permittedStationIds: Set<string> | null = null;
   if (actor.role === 'lai_xe' || actor.role === 'dieu_phoi') {
-    const { data, error } = await db.from('employee_station_base_assignments').select('charging_station_id').eq('is_active', true).eq('profile_id', actor.userId);
-    if (error) throw error;
-    permittedStationIds = new Set((data ?? []).map((item: { charging_station_id: string }) => item.charging_station_id));
+    permittedStationIds = new Set(await assignedStationIds(db, actor.userId, plan.id));
   }
   const taskBySchedule = new Map<string, TaskRow>();
   for (const task of tasks) {
@@ -48,7 +48,7 @@ export async function GET() {
     const status = taskBySchedule.get(row.id)?.status;
     return Boolean(status) && status !== 'qua_han';
   });
-  const visible = allSchedules.filter((row) => !permittedStationIds || (row.plan_route_ends?.charging_station_id && permittedStationIds.has(row.plan_route_ends.charging_station_id)));
+  const visible = allSchedules.filter(row => !permittedStationIds || permittedStationIds.has(taskBySchedule.get(row.id)?.to_station_id ?? ''));
   // Priority is a queue inside each charging station.  Five stations may therefore
   // all have a vehicle with priority 1.
   const priority = new Map<string, number>();
@@ -76,8 +76,8 @@ export async function GET() {
     const charging = signals?.charging;
     if (charging?.source === 'station_reader' && charging.soc !== null
       && (!chargingSyncedAt || Date.parse(charging.observedAt) > Date.parse(chargingSyncedAt))) chargingSyncedAt = charging.observedAt;
-    end.rows.push({ depotId: endInfo.overnight_depot_id, depotName: endInfo.depots?.name ?? "Bãi chưa xác định", scheduleId: row.id, sequence: row.roster_sequence, departureAt: row.earliest_departure_at, licensePlate: row.vehicles?.license_plate ?? '—', priority: priority.get(row.id), chargingStation: endInfo.charging_stations?.name ?? '—', location,
-      taskId: task?.id, taskStatus: status, assignedUserId: task?.assigned_profile_id ?? null,
+    end.rows.push({ depotId: endInfo.overnight_depot_id, depotName: endInfo.depots?.name ?? "Bãi chưa xác định", scheduleId: row.id, sequence: row.roster_sequence, departureAt: row.earliest_departure_at, licensePlate: row.vehicles?.license_plate ?? '—', priority: priority.get(row.id), chargingStation: task?.charging_stations?.name ?? endInfo.charging_stations?.name ?? '—', location,
+      taskId: task?.id, taskStatus: status, assignedUserId: task?.assigned_profile_id ?? null, routing: task?.routing,
       receivingControl: receivingControls?.get(row.vehicle_id) ?? null, signals });
   }
   const routeNumber = (code: string) => Number(code.replace(/\D/g, '')) || Number.MAX_SAFE_INTEGER;

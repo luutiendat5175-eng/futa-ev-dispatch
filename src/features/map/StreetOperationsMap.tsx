@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { YardLocation } from "@/components/yard-map/YardMapCanvas";
 import { authFetch } from '@/infrastructure/auth/authFetch';
 
-type Staff = { vehiclePlate: string; employeeName: string; occurredAt: string; stationId?: string; depotId?: string; kind: "outbound" | "station" | "inbound" | "depot"; isLate?: boolean; dueAt?: string };
+type Staff = { vehiclePlate: string; employeeName: string; occurredAt: string; stationId?: string; depotId?: string; originStationId?: string; kind: "outbound" | "station" | "inbound" | "depot"; isLate?: boolean; dueAt?: string };
 type LeafletMap = { setView: (center: [number, number], zoom: number) => LeafletMap; remove: () => void; invalidateSize: () => void; addLayer: (layer: unknown) => void };
 type LeafletLayerGroup = { clearLayers: () => void };
 type LeafletApi = {
@@ -80,7 +80,7 @@ export function StreetOperationsMap({ depots, stations, staffLocations }: { depo
     const routes = new Map<string, Staff[]>();
     for (const staff of staffLocations.filter((item) => item.kind === "outbound" || item.kind === "inbound")) {
       if (!staff.depotId || !staff.stationId) continue;
-      const key = `${staff.kind}:${staff.depotId}:${staff.stationId}`; routes.set(key, [...(routes.get(key) ?? []), staff]);
+      const key = `${staff.kind}:${staff.originStationId ?? staff.depotId}:${staff.stationId}`; routes.set(key, [...(routes.get(key) ?? []), staff]);
     }
     for (const [key, routeStaff] of routes) {
       const [kind, depotId, stationId] = key.split(":"); const depot = ids.get(depotId); const station = ids.get(stationId); if (!depot || !station) continue;

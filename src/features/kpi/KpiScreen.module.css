@@ -1,0 +1,5 @@
+.scroll { overflow: auto; max-width: 100%; }
+.table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.9rem; }
+.table td, .table th { padding: 0.65rem; border-bottom: 1px solid #94a3b8; }
+.table small { display: block; }
+.table button { cursor: pointer; border: 1px solid #0d9488; border-radius: 0.4rem; padding: 0.35rem 0.5rem; background: transparent; color: inherit; white-space: nowrap; }

@@ -1,4 +1,6 @@
 'use client';
+import type { TaskRouting } from '@/domain/operating-plans/routing';
+
 
 import { useEffect, useRef, useState } from 'react';
 import type { CurrentUserContext } from '@/infrastructure/auth/getCurrentUserContext';
@@ -12,6 +14,7 @@ type RosterVehicle = {
   taskStatus: string;
   assignedUserId: string | null;
   receivingControl?: VehicleReceivingControl | null;
+  routing?: TaskRouting;
   licensePlate: string;
   location: string;
   depotName: string;
@@ -32,7 +35,7 @@ export function RosterVehicleDialog({ row, actor, controlAvailable, onClose, onR
   const showDetails = !locked || canManage;
   const canReceive = actor.role === 'lai_xe' && (
     (row.taskStatus === 'chua_sac' && (!row.assignedUserId || row.assignedUserId === actor.userId))
-    || row.taskStatus === 'giao_tram_sac'
+    || (row.taskStatus === 'giao_tram_sac' || row.taskStatus === 'doi_sac')
   );
   useEffect(() => {
     const element = dialog.current;
@@ -45,13 +48,14 @@ export function RosterVehicleDialog({ row, actor, controlAvailable, onClose, onR
       <button type="button" onClick={() => dialog.current?.close()}>Đóng</button>
     </div>
     {showDetails && <p>{row.depotName} → {row.chargingStation}</p>}
+    {row.routing?.transfer_station_name && <p>Chuyển tới {row.routing.transfer_station_name}</p>}
     {canManage ? controlAvailable
       ? <ReceivingControlForm key={row.taskId} row={row} onSaved={onControlChanged} />
       : <p>Cần cập nhật cơ sở dữ liệu để sử dụng khóa nhận xe và ghi chú.</p>
       : canReceive
         ? <TaskProofAction key={`${row.taskId}:${row.taskStatus}`} taskId={row.taskId} status={row.taskStatus}
           assignedUserId={row.assignedUserId} actor={actor} vehiclePlate={row.licensePlate}
-          receivingControl={row.receivingControl} autoOpenCamera reviewBeforeUpload onSuccess={onReceived} />
+          receivingControl={row.receivingControl} routing={row.routing} autoOpenCamera reviewBeforeUpload onSuccess={onReceived} />
         : <>
           {locked && <span className="visually-hidden">Xe đang khóa nhận</span>}
           {row.receivingControl?.note && <p className={styles.receivingNote}>{row.receivingControl.note}</p>}

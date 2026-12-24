@@ -12,28 +12,39 @@ import { usePhotoOperation } from '@/features/evidence/usePhotoOperation';
 import { isReceivingStage, type VehicleReceivingControl } from '@/domain/task/vehicleReceivingControl';
 import { ContinuousEvidenceCamera } from '@/features/evidence/ContinuousEvidenceCamera';
 import styles from '@/features/evidence/EvidenceReview.module.css';
+import type { TaskRouting } from '@/domain/operating-plans/routing';
 const NEXT: Record<string, { status: string; label: string }> = {
   chua_sac: { status: 'nhan_xe_dau_ben', label: 'Nhận xe' }, nhan_xe_dau_ben: { status: 'giao_tram_sac', label: 'Giao trạm sạc' },
   giao_tram_sac: { status: 'nhan_tram_sac', label: 'Nhận xe trạm sạc' }, nhan_tram_sac: { status: 'hoan_thanh', label: 'Trả xe' }, giao_dau_ben: { status: 'hoan_thanh', label: 'Hoàn tất trả xe' },
+  doi_sac: { status: 'nhan_tram_sac', label: 'Nhận xe trạm sạc' },
 };
 const ROLLBACK = [['chua_sac', 'Chưa nhận xe'], ['nhan_xe_dau_ben', 'Đã nhận xe'], ['giao_tram_sac', 'Giao trạm sạc'], ['nhan_tram_sac', 'Nhận xe trạm sạc'], ['giao_dau_ben', 'Đã trả xe'], ['hoan_thanh', 'Hoàn thành']];
 type Actor = { userId: string; role: UserRole; fullName: string } | null;
-type Props = { taskId: string; status: string; assignedUserId: string | null; actor: Actor; vehiclePlate: string | null; receivingControl?: VehicleReceivingControl | null; startPhotoPicker?: boolean; autoOpenCamera?: boolean; reviewBeforeUpload?: boolean; onSuccess?: () => void | Promise<void> };
-export function TaskProofAction({ taskId, status, assignedUserId, actor, vehiclePlate, receivingControl, startPhotoPicker = false, autoOpenCamera = false, reviewBeforeUpload = false, onSuccess }: Props) {
+type Props = { routing?: TaskRouting; taskId: string; status: string; assignedUserId: string | null; actor: Actor; vehiclePlate: string | null; receivingControl?: VehicleReceivingControl | null; startPhotoPicker?: boolean; autoOpenCamera?: boolean; reviewBeforeUpload?: boolean; onSuccess?: () => void | Promise<void> };
+export function TaskProofAction({ routing, taskId, status, assignedUserId, actor, vehiclePlate, receivingControl, startPhotoPicker = false, autoOpenCamera = false, reviewBeforeUpload = false, onSuccess }: Props) {
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null),
     [rollback, setRollback] = useState(status);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [reviewPhoto, setReviewPhoto] = useState<File | null>(null);
   const { files, setFiles, ready, warning, clear } = usePhotoDraft(`${actor?.userId ?? 'anonymous'}:${taskId}:${status}`);
   const camera = useRef<HTMLInputElement>(null), upload = useRef<HTMLInputElement>(null), lock = useRef(false);
-  const next = NEXT[status], driver = actor?.role === 'lai_xe', mine = actor && assignedUserId === actor.userId;
+  const next = (status === 'giao_tram_sac' || status === 'doi_sac') && routing?.transfer_station_id
+    ? { status: 'nhan_xe_dau_ben', label: 'Nhận xe chuyển trạm' } : NEXT[status];
+  const driver = actor?.role === 'lai_xe', mine = actor && assignedUserId === actor.userId;
   const receivingLocked = receivingControl?.locked && isReceivingStage(status);
-  const canProcess = driver && next && !receivingLocked && (mine || status === 'giao_tram_sac' || (status === 'chua_sac' && !assignedUserId));
+  const canProcess = driver && next && !receivingLocked && (mine || status === 'giao_tram_sac' || status === 'doi_sac' || (status === 'chua_sac' && !assignedUserId));
   const canRollback = actor && canPerform(actor.role, 'rollback_trang_thai');
   const operation = usePhotoOperation(driver ? actor.userId : undefined);
   const operationId = operation.operation?.taskId === taskId && operation.operation.expectedStatus === status ? operation.operation.id : null;
   const blocked = Boolean(operation.operation && !operationId);
   const autoStarted = useRef(false);
+  const routingVersion = useRef(routing?.changed_at);
+  useEffect(() => {
+    if (routingVersion.current === routing?.changed_at) return;
+    routingVersion.current = routing?.changed_at;
+    autoStarted.current = false;
+    void operation.refresh();
+  }, [routing?.changed_at, operation]);
   const cameraStartedFor = useRef<string | null>(null);
   const { getPrepared, preparationNotice } = useEvidencePreparation(files, actor?.fullName ?? 'Nhân viên', `Xe ${vehiclePlate ?? '—'}`, reviewBeforeUpload && Boolean(canProcess && operationId));
   const early = useEarlyPhotoUpload(`${actor?.userId ?? 'anonymous'}:${taskId}:${status}:${operationId ?? 'inactive'}`, taskId, status, files, getPrepared, canProcess ? operationId : null, !reviewBeforeUpload);

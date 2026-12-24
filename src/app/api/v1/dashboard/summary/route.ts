@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 import { readSignalPages } from '@/infrastructure/vehicle-signals/data';
+import { assignedStationIds } from '@/infrastructure/operating-plans/stationAccess';
 
 type TaskRow = {
   status: string;
@@ -19,15 +20,14 @@ export async function GET() {
   try { actor = await getCurrentUserContext(); } catch (caught) { if (caught instanceof UnauthenticatedError) return NextResponse.json({ error: { message: 'Bạn cần đăng nhập.' } }, { status: 401 }); throw caught; }
   const db = createServiceRoleClient();
   const restricted = actor.role === 'lai_xe' || actor.role === 'dieu_phoi';
-  const [plan, assignments] = await Promise.all([
-    db.from('daily_plans').select('id').order('service_date', { ascending: false }).limit(1).maybeSingle(),
-    restricted ? db.from('employee_station_base_assignments').select('charging_station_id').eq('is_active', true).eq('profile_id', actor.userId) : { data: [], error: null },
-  ]);
+  const plan = await db.from('daily_plans').select('id').order('service_date', { ascending: false }).limit(1).maybeSingle();
   const failure = () => NextResponse.json({ error: { message: 'Không tải được số liệu tổng quan.' } }, { status: 500 });
-  if (plan.error || assignments.error) return failure();
-  if (!plan.data || (restricted && !assignments.data?.length)) return NextResponse.json({ stations: [] });
+  if (plan.error) return failure();
+  if (!plan.data) return NextResponse.json({ stations: [] });
   const planId = plan.data.id;
-  const stationIds = (assignments.data ?? []).map((row: { charging_station_id: string }) => row.charging_station_id);
+  let stationIds: string[] = [];
+  try { if (restricted) stationIds = await assignedStationIds(db, actor.userId, planId); } catch { return failure(); }
+  if (restricted && !stationIds.length) return NextResponse.json({ stations: [] });
   let tasks: TaskRow[];
   try {
     tasks = await readSignalPages<TaskRow>((from, to) => {

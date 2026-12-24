@@ -1,0 +1,17 @@
+.panel { margin: 1.25rem 0; padding: 1.25rem; border: 1px solid #94a3b8; border-radius: 0.75rem; background: #fff; }
+.heading, .actions { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; flex-wrap: wrap; }
+.heading h2 { margin: 0; font-size: 1.2rem; }
+.form, .apply { display: flex; align-items: end; flex-wrap: wrap; gap: 0.75rem; margin-top: 1rem; }
+.panel label { display: grid; gap: 0.35rem; }
+.panel input, .panel select { min-width: 0; max-width: 100%; border: 1px solid #94a3b8; border-radius: 0.4rem; padding: 0.5rem; font: inherit; }
+.panel button { padding: 0.55rem 0.75rem; border: 1px solid #0d9488; border-radius: 0.45rem; color: #0f766e; background: #fff; cursor: pointer; font: inherit; }
+.panel button:disabled { opacity: 0.5; cursor: default; }
+.notice { white-space: pre-wrap; overflow-wrap: anywhere; }
+.list { margin-top: 1rem; max-height: 24rem; overflow: auto; }
+.list table { width: 100%; border-collapse: collapse; text-align: left; }
+.list td, .list th { border-bottom: 1px solid #e2e8f0; padding: 0.55rem; }
+.list small { display: block; color: #0f766e; }
+.preview { margin-top: 1rem; border: 1px solid #0d9488; border-radius: 0.5rem; padding: 1rem; max-height: 28rem; overflow: auto; }
+:global(html.dark) .panel { background: #122033; }
+:global(html.dark) .list small { color: #5eead4; }
+@media (max-width: 600px) { .panel { padding: 0.75rem; } .form label, .apply label { width: 100%; } }

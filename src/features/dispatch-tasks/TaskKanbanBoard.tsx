@@ -34,10 +34,13 @@ export function TaskKanbanBoard({ tasks, scope, actor, focusOnTrip = false, onTa
         const overdue = !locked && isTaskOverdue(task, now);
         return <article key={task.id} className={`task-card${overdue ? ' overdue' : ''}${locked ? ' task-card-locked' : ''}`}>
           <strong className="task-plate">{task.vehiclePlate ?? 'Chưa có biển số'}</strong>
+          {task.routing?.station_name && <span className="task-destination">Trạm: {task.routing.station_name}</span>}
+          {task.routing?.transfer_station_name && <strong className="task-destination">Chuyển tới {task.routing.transfer_station_name}</strong>}
+          {task.trangThai === 'nhan_xe_dau_ben' && task.routing?.previous_station_name && <span className="task-note">Đổi đích: {task.routing.previous_station_name} → {task.routing.station_name}</span>}
           <div className="task-details"><span>Tuyến {task.routeCode ?? '—'}</span><span>Giờ XB: {time(task.departureAt)}</span><b className="task-roster-order">Thứ tự tài: {task.sequence ?? '—'}</b></div>
           {overdue && <p className="task-overdue">Quá ETA</p>}
           <TaskProofAction taskId={task.id} status={task.trangThai} assignedUserId={task.assignedUserId} actor={actor}
-            vehiclePlate={task.vehiclePlate ?? null} receivingControl={task.receivingControl} onSuccess={onTaskChanged} />
+            vehiclePlate={task.vehiclePlate ?? null} receivingControl={task.receivingControl} routing={task.routing} onSuccess={onTaskChanged} />
         </article>;
       })}{!column.tasks.length && <p className="task-empty">Chưa có xe</p>}</div></section>;
     })}</div>

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
+import { loadAttendanceReport } from '@/infrastructure/operating-plans/attendanceReport';
 
 const maxBytes = 200_000; const types = new Set(['image/jpeg', 'image/webp']);
 const asNumber = (value: FormDataEntryValue | null) => typeof value === 'string' && Number.isFinite(Number(value)) ? Number(value) : null;
@@ -8,7 +9,7 @@ const pathPart = (value: string) => value.normalize('NFD').replace(/[\u0300-\u03
 const vietnamDate = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
 
 export async function GET(request: Request) {
-  try { const actor = await getCurrentUserContext(); const db = createServiceRoleClient(); const q = new URL(request.url).searchParams.get('q')?.trim().toLowerCase(); let query = db.from('work_sessions').select('id,profile_id,checked_in_at,checked_out_at,note,profiles!work_sessions_profile_id_fkey(full_name,employee_code,role)').order('checked_in_at', { ascending: false }).limit(500); if (!['admin', 'dieu_do', 'dieu_phoi'].includes(actor.role)) query = query.eq('profile_id', actor.userId); const { data, error } = await query; if (error) throw error; const sessions = (data ?? []).filter((session: any) => !q || `${session.profiles?.full_name ?? ''} ${session.profiles?.employee_code ?? ''}`.toLowerCase().includes(q)); return NextResponse.json({ sessions, actorId: actor.userId, actorName: actor.fullName, actorRole: actor.role }); }
+  try { const actor = await getCurrentUserContext(); return NextResponse.json(await loadAttendanceReport(actor, new URL(request.url).searchParams)); }
   catch (caught) { return NextResponse.json({ error: { message: caught instanceof UnauthenticatedError ? 'Đăng nhập lại.' : caught instanceof Error ? caught.message : 'Không tải được chấm công.' } }, { status: 400 }); }
 }
 
