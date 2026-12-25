@@ -12,7 +12,7 @@ export async function saveManualScenario(actorId: string, body: Record<string, u
   };
   const db = createServiceRoleClient();
   const [config, depots, stations] = await Promise.all([
-    db.from('overnight_plan_configs').select('id,name,effective_from').eq('id', text('configId')).single(),
+    db.from('overnight_plan_configs').select('id,name,scenario_id,effective_from').eq('id', text('configId')).single(),
     db.from('depots').select('id,name').eq('is_active', true),
     db.from('charging_stations').select('id,name').eq('is_active', true),
   ]);
@@ -46,10 +46,12 @@ export async function saveManualScenario(actorId: string, body: Record<string, u
     outbound_km: number('outboundKm'), return_km: number('returnKm'),
   };
   const merged = mergePaRows(rows, [incoming]);
-  const { data, error } = await db.rpc('save_overnight_scenario', {
-    p_actor: actorId, p_name: config.data.name, p_effective_from: text('effectiveFrom') || config.data.effective_from,
-    p_source: 'Thêm thủ công', p_rows: merged.merged, p_transfers: transfers,
+  const { data: family, error: familyError } = await db.from('operating_scenarios').select('id,number,label').eq('id', config.data.scenario_id).single();
+  if (familyError) throw familyError;
+  const { data, error } = await db.rpc('save_numbered_scenario', {
+    p_actor: actorId, p_scenario: family.id, p_label: family.label, p_effective_from: text('effectiveFrom') || config.data.effective_from,
+    p_source: 'Thêm thủ công', p_rows: merged.merged, p_transfers: transfers, p_expected_config: config.data.id, p_expected_number: family.number,
   });
   if (error) throw error;
-  return { id: data, message: `Đã lưu phiên bản mới của “${config.data.name}”. Chọn phương án để đối chiếu và áp dụng.` };
+  return { ...data, message: `Đã cập nhật PA${family.number} · v${data.revision}. Chọn PA để đối chiếu và áp dụng cho ca.` };
 }

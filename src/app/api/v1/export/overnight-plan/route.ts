@@ -14,10 +14,17 @@ export async function GET(request: Request) {
       { status: 403 },
     );
   const db = createServiceRoleClient();
-  const configId = new URL(request.url).searchParams.get('configId');
+  const params = new URL(request.url).searchParams;
+  let configId = params.get('configId');
+  const scenarioId = params.get('scenarioId');
+  if (scenarioId) {
+    const { data: scenario, error } = await db.from('operating_scenarios').select('current_config_id').eq('id', scenarioId).maybeSingle();
+    if (error || !scenario?.current_config_id) return NextResponse.json({ error: { message: 'Chưa có dữ liệu cho PA được chọn.' } }, { status: 404 });
+    configId = scenario.current_config_id;
+  }
   let configQuery = db
     .from("overnight_plan_configs")
-    .select("id,name,version,effective_from,status,source_name,activated_at")
+    .select("id,name,version,scenario_id,scenario_revision,effective_from,status,source_name,activated_at")
     .order("effective_from", { ascending: false })
     .order("version", { ascending: false })
     .limit(1);
@@ -43,6 +50,7 @@ export async function GET(request: Request) {
       .eq("config_id", config.id)
       .order("route_code")
       .order("route_end_name")
+      .order("route_end_key")
       .range(from, to),
   );
   const rows = (data ?? []).map((row: any) => ({
@@ -79,7 +87,7 @@ export async function GET(request: Request) {
     XLSX.utils.json_to_sheet([
       {
         "Phương án": config.name,
-        "Phiên bản": config.version,
+        "Phiên bản": config.scenario_revision,
         "Hiệu lực từ": config.effective_from,
         "Trạng thái": config.status,
         "Nguồn import": config.source_name ?? "",
@@ -98,7 +106,7 @@ export async function GET(request: Request) {
       "content-type":
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       "content-disposition":
-        'attachment; filename="pa-dau-dem-dang-hieu-luc.xlsx"',
+        `attachment; filename="phuong-an-v${config.scenario_revision}.xlsx"`,
     },
   });
 }

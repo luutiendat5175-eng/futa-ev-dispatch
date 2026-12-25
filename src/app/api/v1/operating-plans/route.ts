@@ -2,20 +2,25 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
-import { fetchAllPages } from '@/infrastructure/supabase/fetchAllPages';
 import { planErrorResponse } from '@/infrastructure/operating-plans/errors';
+import { readScenarioLibrary } from '@/infrastructure/operating-plans/scenarioData';
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const actor = await getCurrentUserContext();
     if (!['admin', 'dieu_do'].includes(actor.role)) return NextResponse.json({ error: { message: 'Bạn không có quyền quản lý phương án.' } }, { status: 403 });
     const db = createServiceRoleClient();
-    const configs = await fetchAllPages((from, to) => db.from('overnight_plan_configs')
-      .select('id,name,version,status,effective_from,source_name,created_at').order('version', { ascending: false }).range(from, to));
-    const { data: plan, error } = await db.from('daily_plans').select('id,service_date,operating_config_id,version')
-      .order('service_date', { ascending: false }).limit(1).maybeSingle();
+    const scenarios = await readScenarioLibrary(db);
+    const date = new URL(request.url).searchParams.get('serviceDate');
+    if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return NextResponse.json({ error: { message: 'Ngày vận doanh không hợp lệ.' } }, { status: 400 });
+    let query = db.from('daily_plans').select('id,service_date,operating_config_id,version').order('service_date', { ascending: false }).limit(1);
+    if (date) query = query.eq('service_date', date);
+    const { data: plan, error } = await query.maybeSingle();
     if (error) throw error;
-    return NextResponse.json({ configs, plan, canApply: actor.role === 'admin' });
+    const current = plan?.operating_config_id ? await db.from('overnight_plan_configs')
+      .select('scenario_id,scenario_revision').eq('id', plan.operating_config_id).maybeSingle() : { data: null, error: null };
+    if (current.error) throw current.error;
+    return NextResponse.json({ scenarios, nextNumber: Math.max(0, ...scenarios.map(item => item.number)) + 1, plan, current: current.data, canApply: actor.role === 'admin' });
   } catch (error) {
     if (error instanceof UnauthenticatedError) return NextResponse.json({ error: { message: 'Bạn cần đăng nhập.' } }, { status: 401 });
     return planErrorResponse(error);
@@ -24,6 +29,7 @@ export async function GET() {
 
 const actionSchema = z.object({
   action: z.enum(['preview', 'apply', 'default']), configId: z.string().uuid(),
+  scenarioId: z.string().uuid().optional(),
   serviceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), token: z.string().max(100).optional(),
 });
 
@@ -33,12 +39,15 @@ export async function POST(request: Request) {
     if (actor.role !== 'admin') return NextResponse.json({ error: { message: 'Chỉ admin được chuyển phương án.' } }, { status: 403 });
     const body = actionSchema.safeParse(await request.json().catch(() => null));
     if (!body.success) return NextResponse.json({ error: { message: 'Thông tin phương án không hợp lệ.' } }, { status: 400 });
-    const { action, configId, serviceDate, token } = body.data;
+    const { action, configId, serviceDate, token, scenarioId } = body.data;
     const db = createServiceRoleClient();
+    const scenarios = await readScenarioLibrary(db);
+    const selected = scenarios.find(item => item.config_id === configId && (!scenarioId || item.id === scenarioId));
+    if (!selected) return planErrorResponse({ message: 'SCENARIO_VERSION_CHANGED' });
     const result = action === 'default'
       ? await db.rpc('set_default_overnight_scenario', { p_actor: actor.userId, p_config: configId })
-      : serviceDate ? await db.rpc('apply_overnight_scenario', {
-        p_actor: actor.userId, p_config: configId, p_service_date: serviceDate, p_preview: action === 'preview', p_token: token ?? null,
+      : serviceDate ? await db.rpc('apply_numbered_scenario', {
+        p_actor: actor.userId, p_scenario: selected.id, p_config: configId, p_service_date: serviceDate, p_preview: action === 'preview', p_token: token ?? null,
       }) : { error: { message: 'PLAN_INVALID' }, data: null };
     if (result.error) return planErrorResponse(result.error);
     return NextResponse.json(result.data ?? { ok: true });

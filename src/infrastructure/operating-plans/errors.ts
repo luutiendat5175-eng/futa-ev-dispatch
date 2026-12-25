@@ -3,6 +3,9 @@ import { NextResponse } from 'next/server';
 export function planErrorResponse(error: unknown) {
   const { message = '', code } = (error ?? {}) as { message?: string; code?: string };
   const known = [
+    ['SCENARIO_VERSION_CHANGED', 'PA vừa có phiên bản mới. Hãy tải lại danh sách và kiểm tra file trước khi xác nhận.', 409],
+    ['SCENARIO_SELECTION_REQUIRED', 'Hãy tải lại trang và chọn PA cần cập nhật hoặc thêm PA mới.', 409],
+    ['SCENARIO_BASELINE_ONLY', 'PA1 là phương án mặc định; PA2, PA3 dùng để thay thế trong ca.', 409],
     ['PLAN_FORBIDDEN', 'Chỉ admin được chuyển phương án.', 403],
     ['PLAN_NOT_FOUND', 'Không tìm thấy phương án.', 404],
     ['PLAN_NOT_EFFECTIVE', 'Phương án chưa có hiệu lực trong ngày vận doanh này.', 409],

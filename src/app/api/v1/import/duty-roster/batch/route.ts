@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { defaultConfigForDate } from '@/infrastructure/operating-plans/scenarioData';
 import { batchDutyRosterSchema, MAX_ROSTER_FILES, prepareDutyRosterFile, type BatchDutyRosterFile } from '@/domain/schedule/batchDutyRoster';
 import { parseDutyRosterSheet } from '@/domain/schedule/parseDutyRosterSheet';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
@@ -111,9 +112,7 @@ export async function POST(request: Request) {
     if (plan) {
       ends = await readEnds(db, 'plan_route_ends', plan.id, routeCodes);
     } else {
-      const { data: config, error } = await db.from('overnight_plan_configs').select('id').eq('status', 'active')
-        .lte('effective_from', serviceDate).order('effective_from', { ascending: false }).limit(1).maybeSingle();
-      if (error) throw error;
+      const config = await defaultConfigForDate(db, serviceDate);
       if (!config) return fail(`Chưa có PA đậu đêm đang hiệu lực cho ngày ${serviceDate}. Kiểm tra ngày hiệu lực của PA rồi đối soát lại.`, 409);
       ends = await readEnds(db, 'overnight_plan_config_ends', config.id, routeCodes);
     }

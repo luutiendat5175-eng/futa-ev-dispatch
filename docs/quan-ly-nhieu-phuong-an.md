@@ -2,16 +2,17 @@
 
 ## Cập nhật hệ thống
 
-Thực hiện khi tạm ngưng thao tác nhận/giao xe vì migration cần cập nhật cấu trúc và chuyển lịch sử vào sổ chuyến.
+Thực hiện khi tạm ngưng thao tác nhận/giao xe vì migration cần cập nhật cấu trúc và nhóm các phiên bản PA.
 
 1. Vào đúng dự án Supabase đang dùng → **SQL Editor → New query**.
-2. Mở `supabase/migrations/202612220003_multiple_operating_plans.sql`, sao chép **toàn bộ file**, gồm `begin;` đầu file và `commit;` cuối file. Dán vào query rồi bấm **Run**. Chạy một lần; không chọn chạy riêng từng đoạn. File chạy trong một giao dịch. Migration mã kích hoạt trước đó đã được chạy thì không cần chạy lại.
-3. Khi nhận **Success**, mở query mới và chạy toàn bộ `supabase/checks/verify_202612220003_operating_plans.sql`. File này chỉ đọc dữ liệu. Kết quả phải có `migration = 202612220003`, `status = OK`. Cột `legacy_trips_without_distance` có thể lớn hơn 0 vì dữ liệu cũ chưa có định mức.
+2. Bản đầu dùng migration `202612220003_multiple_operating_plans.sql`. Nếu đã chạy thành công thì **không chạy lại**. Bản gom PA theo số dùng **`supabase/migrations/202612240001_numbered_operating_scenarios.sql`** sau migration đó. Sao chép toàn bộ file mới, gồm `begin;` và `commit;`, rồi bấm **Run một lần**.
+3. Khi nhận **Success**, mở query mới và chạy `supabase/checks/verify_202612240001_numbered_scenarios.sql`. File này chỉ đọc dữ liệu. Kết quả phải có `migration = 202612240001`, `status = OK`. Các bản PA dạng tên file cũ được gom vào lịch sử PA1; PA2/PA3 có số trong tên được giữ riêng. Không xóa cấu hình, chuyến, ảnh hoặc sửa ngày đang chạy.
+   Nếu PA1 đủ cự ly nhưng còn nháp từ lần import trước khi gom số, chạy `supabase/migrations/202612240002_activate_imported_pa1.sql` hoặc chọn PA1 hiện hành và đặt làm mặc định qua chức năng quản trị. Kiểm tra lại để bảo đảm ca mới lấy đúng PA1 mới nhất đã có hiệu lực. Bản sửa này không đổi PA của các ngày đã có Bảng tài.
 4. Nếu có lỗi, giữ nguyên thông báo lỗi và dừng tại bước đó, chưa đưa mã nguồn lên GitHub. Không chạy lại file migration khi đã có kết quả thành công; dùng file kiểm tra để xác minh.
 5. Gửi kết quả `OK` để tiếp tục kiểm tra và push mã nguồn lên GitHub cho Vercel triển khai. Không cần thêm biến môi trường cho tính năng này.
 6. Sau deploy, mở **Import dữ liệu → Phương án đậu đêm**, tải mẫu Excel mới.
 
-PA cũ, Bảng tài, ảnh và lịch sử được giữ lại. Các chuyến cũ được chuyển vào sổ chuyến với cự ly để trống nếu không có định mức lịch sử. Cần bổ sung cự ly trong PA mới để áp dụng hoặc đặt làm mặc định. Trong khoảng giữa chạy SQL và deploy, tiếp tục giữ PA đang hoạt động và chờ bản mới trước khi thử chuyển PA.
+PA cũ, Bảng tài, ảnh và lịch sử được giữ lại. Chuyến cũ không có định mức lịch sử vẫn để trống cự ly. Cần bổ sung cự ly trong PA mới trước khi áp dụng hoặc dùng cho ca mới. Trong khoảng giữa chạy SQL và deploy, tạm ngưng import PA bằng giao diện cũ; chờ bản mới trước khi thử chuyển PA. Các thao tác nhận/giao xe vẫn dùng luồng hiện tại.
 
 ## Chuẩn bị phương án
 
@@ -20,7 +21,13 @@ PA cũ, Bảng tài, ảnh và lịch sử được giữ lại. Các chuyến c
 - Giữ mã tuyến và đầu bến tương ứng giữa các PA. Bãi đậu đêm và bãi trả xe phải giống PA ban đầu.
 - Tuyến vòng có hai đầu bến cùng tên được tách A/B theo thứ tự dòng. Khi thêm thủ công, chọn A/B để giữ đúng đầu bến.
 
-Admin hoặc điều độ có thể import nhiều file với tên riêng, ví dụ PA1 bình thường và PA2 An Phú Đông mất điện. Mỗi lần lưu tạo phiên bản riêng trong thư viện. Việc lưu file chưa thay đổi ca đang chạy.
+PA được đánh số cố định: **PA1 mặc định**, **PA2, PA3… thay thế**. Danh sách chỉ hiện một dòng mỗi PA, kèm phiên bản hiện tại của riêng PA đó; bản cũ vẫn giữ để đối soát lịch sử.
+
+Km của một chuyến bãi → trạm hoặc trạm → bãi lấy trực tiếp từ hai cột km của phiên bản PA đang áp dụng cho chuyến đó. Khi đổi đích một chuyến đang đi sang PA2, hệ thống dùng km trong PA2 và giữ nguyên mã chuyến, không cộng thành hai chuyến. Km không được lấy chéo từ PA1 sang PA2/PA3. Nếu xe đã giao tại trạm cũ rồi mới được nhận chuyển sang trạm mới, đây là cặp điểm đi/đến khác; định mức chuyển trạm lấy ở sheet “Điều chuyển trạm” trong chính file PA đó. Không suy ra km giữa hai trạm bằng cách trừ hai cự ly bãi → trạm.
+
+Khi import, chọn **Cập nhật PA hiện có** hoặc **Thêm PA mới**. Bấm **Kiểm tra file**, xem số đầu bến thêm/sửa/bỏ và các định mức chuyển trạm thay đổi, rồi xác nhận. Cập nhật PA2 chỉ tăng phiên bản PA2, không tạo một PA độc lập khác. File không thay đổi giữ nguyên phiên bản. Nếu người khác vừa cập nhật cùng PA, hệ thống yêu cầu kiểm tra lại.
+
+Để tải dữ liệu, chọn PA trong ô **Phương án**, bấm **Tải dữ liệu PA đã chọn**. File luôn lấy bản hiện tại của PA được chọn, có cự ly và sheet điều chuyển trạm. Các đầu bến vòng A/B được xuất theo thứ tự khóa để import lại đúng.
 
 ## Chuyển phương án
 
@@ -31,7 +38,7 @@ Chỉ admin được thực hiện.
 3. Bấm **Xác nhận áp dụng**. Nếu có xe vừa thao tác sau lúc đối chiếu, hệ thống yêu cầu đối chiếu lại.
 4. Khi cần quay lại PA1, chọn PA1 và thực hiện lại hai bước trên.
 
-**Đặt mặc định cho ca mới** chỉ chọn PA dùng khi tạo ngày vận doanh mới. Ca đã có Bảng tài được chuyển bằng thao tác đối chiếu và áp dụng riêng.
+PA1 luôn là phương án mặc định cho ca mới. Khi cập nhật PA1 có đủ định mức, ca mới dùng bản PA1 mới nhất đã có hiệu lực; nếu bản mới hiệu lực trong tương lai, ngày trước đó vẫn dùng bản phù hợp. PA thiếu cự ly được lưu nháp và chưa được áp dụng. Ca đã có Bảng tài chỉ chuyển khi admin đối chiếu và xác nhận, kể cả khi vừa cập nhật PA1.
 
 ## Xử lý xe khi đổi trạm
 

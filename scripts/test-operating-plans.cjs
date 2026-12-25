@@ -17,6 +17,7 @@ async function main() {
   await pg.exec(fs.readFileSync('supabase/migrations/202608120009_attendance_sessions.sql','utf8').split('alter table public.work_sessions enable row level security;')[0]);
   await pg.exec(`create table employee_station_base_assignments(profile_id uuid,charging_station_id uuid,is_active boolean default true);
     create table vehicle_shift_feed_updates(daily_plan_id uuid primary key,changed_at timestamptz default clock_timestamp());
+    create function record_priority_violation_for_claim(uuid,uuid) returns void language sql as $$ select $$;
     alter table daily_vehicle_schedules add column roster_sequence integer;`);
   await pg.exec(fs.readFileSync('supabase/migrations/202608140011_versioned_overnight_plan_config.sql','utf8'));
   await pg.exec(fs.readFileSync('supabase/migrations/202608150012_loop_route_end_keys.sql','utf8'));
@@ -77,12 +78,12 @@ async function main() {
     await pg.query("select set_config('request.jwt.claim.sub',$1,false)",[actor]);
     return scalar('select to_jsonb(transition_dispatch_task($1,$2,0,0)) value',[task,status]);
   };
-  const proof=async(actor,status,next)=>{
-    const op=await scalar('select open_photo_operation($1,$2,$3) value',[actor,task,status]);
-    const reserved=await scalar('select reserve_operation_photo($1,$2,$3,$4,$5,0,0,1) value',[actor,task,op.id,status,'1'.repeat(64)]);
+  const proof=async(actor,status,next,targetTask=task)=>{
+    const op=await scalar('select open_photo_operation($1,$2,$3) value',[actor,targetTask,status]);
+    const reserved=await scalar('select reserve_operation_photo($1,$2,$3,$4,$5,0,0,1) value',[actor,targetTask,op.id,status,'1'.repeat(64)]);
     await pg.query("update task_photo_uploads set state='uploaded',drive_file_id=$2,mime_type='image/webp',bytes=1000 where id=$1",[reserved.upload.id,randomUUID()]);
     const request=randomUUID();
-    const commit=()=>scalar('select commit_operation_task_proof($1,$2,$3,$4,$5,$6,$7::uuid[]) value',[actor,task,op.id,request,status,next,[reserved.upload.id]]);
+    const commit=()=>scalar('select commit_operation_task_proof($1,$2,$3,$4,$5,$6,$7::uuid[]) value',[actor,targetTask,op.id,request,status,next,[reserved.upload.id]]);
     const result=await commit();
     assert.equal(result.task.status,next); assert.equal(result.photoCount,1);
     assert.equal((await commit()).event.id,result.event.id,'Replaying a proof cannot count another trip');
@@ -170,5 +171,83 @@ async function main() {
   await pg.exec(fs.readFileSync('supabase/checks/verify_202612220003_operating_plans.sql','utf8'));
   console.log('PASS permissions, immutable route history, draft revisions, incomplete norms, incompatible PA, stale preview, new-shift creation and safe roster reimport');
   console.log('PASS PA change while preparing photos: no stale confirmation, no added trip, retained proof and clean reopening');
+  if(process.argv.includes('--numbered')) {
+    await pg.query("update overnight_plan_configs set name='PA2_Mất APD' where id=$1",[pa2]);
+    await pg.exec(fs.readFileSync('supabase/migrations/202612240001_numbered_operating_scenarios.sql','utf8'));
+    assert.equal(await scalar('select count(*)::int value from operating_scenarios'),3,'Historical revisions collapse to PA1/PA2/PA3');
+    const families=(await pg.query('select * from operating_scenarios order by number')).rows;
+    assert.equal(families[1].label,'Mất APD');
+    const sourceRows=(await scalar('select jsonb_agg(to_jsonb(e)) value from overnight_plan_config_ends e where config_id=$1',[pa1]));
+    const transfers=await scalar('select jsonb_agg(to_jsonb(e)) value from overnight_plan_transfers e where config_id=$1',[pa1]);
+    const save=async(number,station,km,effective='2026-01-01')=>{
+      const family=number ? (await pg.query('select * from operating_scenarios where number=$1',[number])).rows[0] : null;
+      const expectedNumber=number ?? (await scalar('select max(number)+1 value from operating_scenarios'));
+      return scalar('select save_numbered_scenario($1,$2,$3,$4,$5,$6,$7,$8,$9) value',[
+        admin,family?.id??null,expectedNumber===1?'Mặc định':'Dự phòng',effective,'test.xlsx',
+        JSON.stringify(sourceRows.map(row=>({...row,charging_station_id:station,outbound_km:km,return_km:km+1}))),JSON.stringify(transfers),family?.current_config_id??null,expectedNumber,
+      ]);
+    };
+    const switchTo=async(saved,token)=>{
+      if(!token) token=(await scalar('select apply_numbered_scenario($1,$2,$3,$4,true) value',[admin,saved.scenarioId,saved.id,'2099-01-01'])).token;
+      return scalar('select apply_numbered_scenario($1,$2,$3,$4,false,$5) value',[admin,saved.scenarioId,saved.id,'2099-01-01',token]);
+    };
+    const baseline=await save(1,a,10);
+    assert.equal(await scalar('select operating_config_id value from daily_plans where id=$1',[plan]),pa3,'Importing a revision cannot switch a running shift');
+    await switchTo(baseline);
+    await proof(driver,'chua_sac','nhan_xe_dau_ben',freshTask);
+    const movingTrip=await scalar("select id value from dispatch_trips where task_id=$1 and state='active'",[freshTask]);
+    const departure=await scalar('select started_at::text value from dispatch_trips where id=$1',[movingTrip]);
+    const updated=await save(2,b,22);
+    assert.equal(updated.revision,2); assert.equal(updated.scenarioId,families[1].id);
+    assert.equal(await scalar('select count(*)::int value from operating_scenarios'),3);
+    const oldPreview=await scalar('select apply_numbered_scenario($1,$2,$3,$4,true) value',[admin,updated.scenarioId,updated.id,'2099-01-01']);
+    const latest=await save(2,b,23);
+    await assert.rejects(scalar('select save_numbered_scenario($1,$2,$3,$4,$5,$6,$7,$8,$9) value',[
+      admin,updated.scenarioId,'Dự phòng','2026-01-01','stale.xlsx',JSON.stringify(sourceRows),JSON.stringify(transfers),updated.id,2,
+    ]),/SCENARIO_VERSION_CHANGED/);
+    await assert.rejects(switchTo(updated,oldPreview.token),/SCENARIO_VERSION_CHANGED/);
+    await switchTo(latest);
+    assert.equal(await scalar("select id value from dispatch_trips where task_id=$1 and state='active'",[freshTask]),movingTrip);
+    assert.equal(await scalar('select started_at::text value from dispatch_trips where id=$1',[movingTrip]),departure);
+    await proof(driver,'nhan_xe_dau_ben','giao_tram_sac',freshTask);
+    assert.equal(await scalar("select count(*)::int value from dispatch_trips where task_id=$1 and state='completed'",[freshTask]),1);
+    await proof(second,'giao_tram_sac','nhan_tram_sac',freshTask);
+    await switchTo(baseline);
+    assert.equal(await scalar('select from_depot_id value from dispatch_tasks where id=$1',[freshTask]),depot);
+    await proof(second,'nhan_tram_sac','hoan_thanh',freshTask);
+    assert.equal(await scalar("select sum(distance_km)::text value from dispatch_trips where task_id=$1 and state='completed'",[freshTask]),'47.00');
+    const oldTrip=(await pg.query('select to_id,distance_km from dispatch_trips where id=$1',[trip])).rows[0];
+    assert.equal(oldTrip.to_id,b); assert.equal(oldTrip.distance_km,'20.00');
+    await assert.rejects(scalar('select set_default_overnight_scenario($1,$2) value',[admin,latest.id]),/SCENARIO_BASELINE_ONLY/);
+    const future=await save(1,a,50,'2099-02-01');
+    const eligible=await scalar('select default_overnight_config($1) value',['2099-01-04']);
+    assert.equal(eligible,baseline.id,'Future PA1 keeps the earlier effective baseline for earlier rosters');
+    assert.notEqual(future.id,eligible);
+    const autoSnapshot=await scalar('select to_jsonb(snapshot_active_overnight_config($1,$2)) value',['2099-01-04',admin]);
+    assert.equal(autoSnapshot.operating_config_id,baseline.id);
+    // Reproduce pre-numbering imports: complete PA1 head left as draft while
+    // the previous revision remains active. Repair only the future baseline.
+    await pg.query("update overnight_plan_configs set status='draft' where id=$1",[future.id]);
+    await pg.query("update overnight_plan_configs set status='active' where id=$1",[baseline.id]);
+    const savedDayConfig=await scalar('select operating_config_id value from daily_plans where id=$1',[plan]);
+    const oldTripCount=await scalar('select count(*)::int value from dispatch_trips');
+    assert.notEqual(await scalar('select default_overnight_config($1) value',['2099-02-01']),future.id);
+    const verification=fs.readFileSync('supabase/checks/verify_202612240001_numbered_scenarios.sql','utf8');
+    const verificationBlock=verification.slice(verification.indexOf('do $$'),verification.indexOf('end $$;')+7);
+    await assert.rejects(pg.exec(verificationBlock),/PA1_BASELINE_NOT_CURRENT/);
+    for(let replay=0;replay<2;replay++) await pg.exec(fs.readFileSync('supabase/migrations/202612240002_activate_imported_pa1.sql','utf8'));
+    assert.equal(await scalar('select default_overnight_config($1) value',['2099-02-01']),future.id);
+    assert.equal(await scalar('select default_overnight_config($1) value',['2099-01-04']),baseline.id);
+    assert.equal(await scalar('select operating_config_id value from daily_plans where id=$1',[plan]),savedDayConfig);
+    assert.equal(await scalar('select count(*)::int value from dispatch_trips'),oldTripCount);
+    assert.equal(await scalar("select count(*)::int value from audit_logs where action='activate_imported_pa1'"),1);
+    const fourth=await save(null,c,40); assert.equal(fourth.number,4); assert.equal(fourth.revision,1);
+    await pg.exec(fs.readFileSync('supabase/checks/verify_202612240001_numbered_scenarios.sql','utf8'));
+    assert.equal(await scalar("select has_function_privilege('authenticated','public.save_numbered_scenario(uuid,uuid,text,date,text,jsonb,jsonb,uuid,integer)','execute') value"),false);
+    const reportRows=(await pg.query("select t.*,jsonb_build_object('full_name',p.full_name,'employee_code',p.employee_code) profiles,jsonb_build_object('license_plate',v.license_plate) vehicles from dispatch_trips t join profiles p on p.id=t.driver_id join vehicles v on v.id=t.vehicle_id where t.daily_plan_id=$1 and t.state<>'cancelled'",[plan])).rows;
+    await require('./test-scenario-trip-report.cjs').verify({plan:{id:plan,service_date:'2099-01-01',source_name:'PA1'},trips:reportRows,stations:[],expectedCount:5,expectedKm:107});
+    console.log('PASS numbered PA revisions: one library row per PA, stale preview rejection, PA1 baseline/future dates, one rerouted trip, original return depot and exact Excel totals');
+  }
+
 }
 main().catch(error => { console.error(error); process.exitCode=1; }).finally(() => pg.close());
