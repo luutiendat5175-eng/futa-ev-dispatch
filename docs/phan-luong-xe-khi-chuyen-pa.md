@@ -21,6 +21,8 @@ Km đã nhập trong PA tiếp tục hoạt động nếu chưa cấu hình khó
 
 Sau deploy, admin chọn PA và ngày vận doanh → **Đối chiếu trước khi áp dụng**. Nếu có cặp điểm thiếu km, bấm **Tính km còn thiếu**, kiểm tra kết quả rồi đối chiếu lại. Thử việc tính cự ly không tự chuyển PA hoặc thay trạng thái xe. Nếu không có cặp điểm thiếu thì nút tính không xuất hiện; hệ thống tiếp tục ưu tiên định mức đã nhập.
 
+Để kiểm tra ORS hoặc chuẩn bị trước khi xe tới trạm: chọn PA đích và ngày vận doanh, bấm **Chuẩn bị km chuyển trạm**. Hệ thống so sánh trạm hiện tại với PA đích, gom các đầu bến trùng cặp trạm thành một yêu cầu, tính phần còn thiếu và hiển thị km/phút. Trạm cũ có thể đang ngừng hoạt động; vẫn dùng được tọa độ của trạm đó làm điểm đi. Nếu xe thực tế còn ở trạm khác với PA đang dùng, cặp trạm thực tế đó cũng được xét. Bước chuẩn bị chỉ ghi bộ nhớ cự ly, không chuyển PA, đổi xe hoặc sửa lịch sử. Nếu đã có định mức PA hoặc cự ly đã tính, hệ thống hiển thị và dùng lại thay vì gọi ORS lần nữa.
+
 Nguồn hướng dẫn: [HeiGIT API](https://api.heigit.org/), [Vercel Environment Variables](https://vercel.com/docs/environment-variables/managing-environment-variables).
 
 ## Quyền thao tác

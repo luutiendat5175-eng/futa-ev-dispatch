@@ -23,6 +23,7 @@ async function main(){
   assert.equal(validRoadPair({...pair,fromLat:null}),false);
   await assert.rejects(fetchRoadDistance({...pair,fromLat:null},'test-key',()=>{throw Error('Unexpected request');}),/ROUTE_COORDINATES_REQUIRED/);
   await assert.rejects(fetchRoadDistance(pair,'test-key',async()=>Response.json({}, {status:429})),/ROUTE_QUOTA/);
+  await assert.rejects(fetchRoadDistance(pair,'test-key',async()=>Response.json({}, {status:403})),/ROUTE_KEY_INVALID/);
   await assert.rejects(fetchRoadDistance(pair,'test-key',async()=>Response.json({routes:[{summary:{distance:0,duration:0}}]})),/ROUTE_NO_DRIVABLE_PATH/);
   const {GET,POST}=load('src/app/api/v1/operating-plans/dispatch/route.ts');
   const post=body=>POST(new Request('http://test/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}));
@@ -30,6 +31,7 @@ async function main(){
   role='lai_xe';assert.equal((await GET(new Request('http://test/api?serviceDate='+day))).status,403);
   role='dieu_do';assert.equal((await post({action:'choices',serviceDate:day,choices:[{taskId,decision:'return',updatedAt}]})).status,403);
   role='dieu_phoi';assert.equal((await post({action:'policy',serviceDate:day,targetSoc:95,maxAgeMinutes:20})).status,403);
+  assert.equal((await post({action:'prepare-transfers',serviceDate:day,scenarioId:taskId,configId:taskId})).status,403);
   assert.equal((await post({action:'choices',serviceDate:day,choices:[{taskId,decision:'return',updatedAt}]})).status,200);
   assert.equal(calls.at(-1).name,'save_plan_vehicle_dispositions');
   assert.equal((await GET(new Request('http://test/api?serviceDate='+day))).status,200);

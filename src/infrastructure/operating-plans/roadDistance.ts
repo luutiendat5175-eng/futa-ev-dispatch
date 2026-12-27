@@ -17,7 +17,10 @@ export async function fetchRoadDistance(pair: RoadPair, key: string, request = f
       options: { vehicle_type: 'bus' } }),
     signal: AbortSignal.timeout(12000), cache: 'no-store',
   });
-  if (!response.ok) throw new Error(response.status === 429 ? 'ROUTE_QUOTA' : 'ROUTE_PROVIDER_UNAVAILABLE');
+  if (!response.ok) {
+    if ([401, 403].includes(response.status)) throw new Error('ROUTE_KEY_INVALID');
+    throw new Error(response.status === 429 ? 'ROUTE_QUOTA' : 'ROUTE_PROVIDER_UNAVAILABLE');
+  }
   const data = await response.json();
   const summary = data?.routes?.[0]?.summary;
   const metres = summary?.distance, seconds = summary?.duration;
@@ -32,7 +35,7 @@ export async function fetchRoadDistance(pair: RoadPair, key: string, request = f
 export async function prepareRoadDistances(db: ReturnType<typeof createServiceRoleClient>, actor: string, pairs: RoadPair[]) {
   const key = process.env.ORS_API_KEY;
   if (!key) throw new Error('ROUTE_KEY_REQUIRED');
-  const results: { pair: string; saved: boolean; message?: string }[] = [];
+  const results: { pair: string; saved: boolean; message?: string; km?: number; minutes?: number }[] = [];
   for (const pair of pairs.slice(0, 4)) {
     const label = `${pair.fromName} → ${pair.toName}`;
     if (!validRoadPair(pair)) { results.push({ pair: label, saved: false, message: 'Thiếu tọa độ hợp lệ.' }); continue; }
@@ -47,11 +50,13 @@ export async function prepareRoadDistances(db: ReturnType<typeof createServiceRo
       const distance = await fetchRoadDistance(pair, key);
       const { error: saveError } = await db.rpc('save_road_distance', { p_actor: actor, p_pair: pair, p_km: distance.km, p_minutes: distance.minutes });
       if (saveError) throw saveError;
-      results.push({ pair: label, saved: true });
+      results.push({ pair: label, saved: true, km: distance.km, minutes: distance.minutes });
     } catch (error) {
       const message = error instanceof Error && error.message === 'ROUTE_QUOTA'
         ? 'Dịch vụ đã đạt hạn mức. Thử lại sau hoặc dùng km đã duyệt.'
-        : 'Chưa tìm được đường phù hợp. Kiểm tra tọa độ cổng ra/vào hoặc bổ sung km đã duyệt trong PA.';
+        : error instanceof Error && error.message === 'ROUTE_KEY_INVALID'
+          ? 'Khóa ORS chưa hợp lệ hoặc chưa được cấp quyền tính đường. Kiểm tra ORS_API_KEY và Redeploy.'
+          : 'Chưa tìm được đường phù hợp. Kiểm tra tọa độ cổng ra/vào hoặc bổ sung km đã duyệt trong PA.';
       results.push({ pair: label, saved: false, message });
       break;
     }

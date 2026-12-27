@@ -104,12 +104,12 @@ export function PlanManagement({ onManual }: { onManual?: () => void }) {
     try { await downloadWorkbook(path, filename); }
     catch (error) { setNotice(error instanceof Error ? error.message : 'Không tải được Excel.'); }
   }
-  async function calculateDistances() {
+  async function calculateDistances(action: 'distances' | 'prepare-transfers' = 'distances') {
     if (busy || !chosen?.config_id) return;
     setBusy(true); setNotice(''); setPreview(null);
     try {
       const response = await authFetch('/api/v1/operating-plans/dispatch', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'distances', scenarioId: chosen.id, configId: chosen.config_id, serviceDate }) });
+        body: JSON.stringify({ action, scenarioId: chosen.id, configId: chosen.config_id, serviceDate }) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error?.message ?? 'Chưa tính được cự ly.');
       setNotice(body.message); setData(await readPlans(serviceDate));
@@ -156,6 +156,7 @@ export function PlanManagement({ onManual }: { onManual?: () => void }) {
         <option value="">Chọn PA</option>{scenarios.map(item => <option key={item.id} value={item.id}>{scenarioLabel(item)}</option>)}</select></label>
       <button type="button" disabled={busy || !chosen?.config_id} onClick={() => void download('/api/v1/export/overnight-plan?scenarioId=' + chosen?.id, 'PA' + chosen?.number + '-hien-tai.xlsx')}>Tải dữ liệu PA đã chọn</button>
       {data?.canApply && <><label>Ngày vận doanh<input aria-label="Ngày vận doanh" disabled={busy || Boolean(importPreview)} type="date" value={serviceDate} onChange={event => { setServiceDate(event.target.value); setPreview(null); }} required /></label>
+        <button type="button" disabled={busy || !chosen?.config_id || !serviceDate || Boolean(importPreview)} onClick={() => void calculateDistances('prepare-transfers')}>Chuẩn bị km chuyển trạm</button>
         <button type="button" disabled={busy || !chosen?.config_id || !serviceDate || Boolean(importPreview)} onClick={() => void act('preview')}>Đối chiếu trước khi áp dụng</button></>}
     </div>
     {serviceDate && data?.canChooseFlow && <ChargeDispatchPanel key={serviceDate + ':' + (data?.plan?.version ?? 0)} serviceDate={serviceDate} disabled={busy} onChange={() => setPreview(null)} />}
