@@ -4,7 +4,7 @@ import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/au
 import { loadReceivingControls } from '@/infrastructure/vehicle-signals/receivingControls';
 import { assignedStationIds } from '@/infrastructure/operating-plans/stationAccess';
 
-const TASK_SELECT = 'id,daily_plan_id,updated_at,task_type,status,routing,eta_at,priority_lct_at,vehicle_id,assigned_profile_id,from_depot_id,to_station_id,vehicles(license_plate,vehicle_type_code),depots(name,x,y),charging_stations(name,x,y),daily_vehicle_schedules(roster_sequence,earliest_departure_at,plan_route_ends(route_code,route_end_name))';
+const TASK_SELECT = 'id,daily_plan_id,updated_at,task_type,status,routing,eta_at,priority_lct_at,vehicle_id,assigned_profile_id,from_depot_id,to_station_id,vehicles(license_plate,vehicle_type_code),depots(name,x,y),charging_stations(name,x,y),daily_plans(service_date),daily_vehicle_schedules(roster_sequence,earliest_departure_at,plan_route_ends(route_code,route_end_name))';
 const normalizePlace = (value: string | null | undefined) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').replace(/[^a-z0-9]/gi, '').toLowerCase();
 function dispatchMode(task: any) {
   if (task.routing?.origin_station_id || task.routing?.transfer_station_id) return 'di_doi';
@@ -50,6 +50,19 @@ export async function GET(request: Request) {
     if (!data || data.length < 1000 || ids.length) break;
   }
 
+  // A newer roster must not hide the driver's unfinished physical journey.
+  // The receiving guard spans shifts, so show that same journey until handover.
+  if (actor.role === 'lai_xe') {
+    let activeQuery = db.from('dispatch_tasks').select(TASK_SELECT)
+      .eq('assigned_profile_id', actor.userId).eq('task_type', 'di_chuyen')
+      .neq('daily_plan_id', planResult.data.id)
+      .in('status', ['nhan_xe_dau_ben', 'nhan_tram_sac']).order('id');
+    if (ids.length) activeQuery = activeQuery.in('id', ids);
+    const active = await activeQuery;
+    if (active.error) return NextResponse.json({ error: { code: 'ACTIVE_TRIP_QUERY_FAILED', message: 'Chưa kiểm tra được chuyến đang đi. Hãy thử lại.' } }, { status: 503 });
+    tasks.push(...(active.data ?? []));
+  }
+
   let receivingControls;
   try {
     const vehicleIds = [...new Set<string>(tasks.filter(task => task.vehicle_id).map(task => task.vehicle_id))];
@@ -59,8 +72,10 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: { message: 'Chưa tải được thông tin khóa nhận xe. Hãy thử lại.' } }, { status: 503 });
   }
   return NextResponse.json({
-    tasks: tasks.map(task => ({ ...task, movement_mode: task.task_type === 'di_chuyen' ? dispatchMode(task) : 'di_doi',
-      receiving_control: task.task_type === 'di_chuyen' ? receivingControls?.get(task.vehicle_id) ?? null : null })),
+    tasks: tasks.map(task => ({ ...task,
+      previous_shift_date: task.daily_plan_id !== planResult.data.id ? task.daily_plans?.service_date ?? null : null,
+      movement_mode: task.task_type === 'di_chuyen' ? dispatchMode(task) : 'di_doi',
+      receiving_control: task.task_type === 'di_chuyen' && task.daily_plan_id === planResult.data.id ? receivingControls?.get(task.vehicle_id) ?? null : null })),
     plan: planResult.data,
     partial: ids.length > 0,
     scope: { mode: restricted ? 'station' : 'all', stationIds },

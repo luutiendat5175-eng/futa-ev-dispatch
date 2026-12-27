@@ -16,14 +16,14 @@ export async function GET() {
     if (assignmentsResult.error) throw assignmentsResult.error;
     const permitted = restricted ? new Set(planResult.data ? await assignedStationIds(db, actor.userId, planResult.data.id)
       : (assignmentsResult.data ?? []).map((row: { charging_station_id: string }) => row.charging_station_id)) : null;
-    let stationQuery = db.from('charging_stations').select('id,name,x,y');
+    let stationQuery = db.from('charging_stations').select('id,name,x,y,is_active');
     if (permitted) stationQuery = permitted.size ? stationQuery.in('id', [...permitted]) : stationQuery.in('id', ['00000000-0000-0000-0000-000000000000']);
     const { data: stations, error: stationError } = await stationQuery;
     if (stationError) throw stationError;
     const stationIds = (stations ?? []).map((station: { id: string }) => station.id);
     const plan = planResult.data;
     const [{ data: ends, error: endError }, { data: events, error: eventError }] = await Promise.all([
-      plan && stationIds.length ? db.from('plan_route_ends').select('overnight_depot_id').eq('daily_plan_id', plan.id).in('charging_station_id', stationIds) : Promise.resolve({ data: [], error: null }),
+      plan && stationIds.length ? db.from('plan_route_ends').select('overnight_depot_id,charging_station_id').eq('daily_plan_id', plan.id).in('charging_station_id', stationIds) : Promise.resolve({ data: [], error: null }),
       plan && stationIds.length ? db.from('task_events').select('id,occurred_at,to_status,actor_profile_id,metadata,profiles!task_events_actor_profile_id_fkey(full_name),dispatch_tasks!inner(daily_plan_id,to_station_id,from_depot_id,status,assigned_profile_id,routing,vehicles(license_plate))').eq('dispatch_tasks.daily_plan_id', plan.id).in('dispatch_tasks.to_station_id', stationIds).order('occurred_at', { ascending: false }).limit(1000) : Promise.resolve({ data: [], error: null }),
     ]);
     if (endError) throw endError;
@@ -55,7 +55,13 @@ export async function GET() {
       if (['giao_dau_ben', 'hoan_thanh'].includes(event.to_status)) return [{ ...withAlert, kind: 'depot' }];
       return [];
     });
-    return NextResponse.json({ depots: depots ?? [], stations: stations ?? [], staffLocations });
+    // Retired places disappear from the catalogue, while an existing shift
+    // may still need its referenced point to finish physical handovers.
+    const referencedStations = new Set([
+      ...(ends ?? []).map((end: { charging_station_id: string }) => end.charging_station_id),
+      ...(events ?? []).map((event: any) => event.dispatch_tasks?.to_station_id),
+    ]);
+    return NextResponse.json({ depots: depots ?? [], stations: (stations ?? []).filter((row: { id: string; is_active: boolean }) => row.is_active || referencedStations.has(row.id)), staffLocations });
   } catch (error) {
     if (error instanceof UnauthenticatedError) return NextResponse.json({ error: { message: 'Bạn cần đăng nhập.' } }, { status: 401 });
     return NextResponse.json({ error: { message: error instanceof Error ? error.message : 'Không tải được bản đồ.' } }, { status: 500 });

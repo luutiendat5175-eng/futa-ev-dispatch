@@ -16,7 +16,7 @@ export async function GET() {
     );
   const db = createServiceRoleClient();
   const data = await fetchAllPages<any>((from, to) =>
-    db.from("depots").select("name,x,y,address").order("name").range(from, to),
+    db.from("depots").select("name,x,y,address").eq("is_active", true).order("name").range(from, to),
   );
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(

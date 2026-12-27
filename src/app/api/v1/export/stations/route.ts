@@ -19,6 +19,7 @@ export async function GET() {
     db
       .from("charging_stations")
       .select("name,x,y")
+      .eq("is_active", true)
       .order("name")
       .range(from, to),
   );

@@ -26,8 +26,8 @@ export function parseStationsSheet(buffer: Buffer, fileName = ''): ParseStations
     const row = rawRow as unknown[];
     if (row.every((value) => String(value ?? '').trim() === '')) return;
     const excelRowNumber = index + 2;
-    const name = String(row[0] ?? '').trim(); const x = Number(String(row[1] ?? '').trim()); const y = Number(String(row[2] ?? '').trim()); const capacityText = String(row[3] ?? '').trim(); const capacity = capacityText ? Number(capacityText) : undefined;
-    if (!name || !Number.isFinite(x) || !Number.isFinite(y) || x < -90 || x > 90 || y < -180 || y > 180 || (capacity !== undefined && (!Number.isInteger(capacity) || capacity < 0))) {
+    const name = String(row[0] ?? '').trim(); const xText = String(row[1] ?? '').trim(); const yText = String(row[2] ?? '').trim(); const x = Number(xText); const y = Number(yText); const capacityText = String(row[3] ?? '').trim(); const capacity = capacityText ? Number(capacityText) : undefined;
+    if (!name || !xText || !yText || !Number.isFinite(x) || !Number.isFinite(y) || x < -90 || x > 90 || y < -180 || y > 180 || (x === 0 && y === 0) || (capacity !== undefined && (!Number.isInteger(capacity) || capacity < 0))) {
       errors.push({ row: excelRowNumber, errors: ['Cần Tên trạm, X (vĩ độ), Y (kinh độ) hợp lệ; Công suất là số nguyên không âm nếu có.'] });
       return;
     }

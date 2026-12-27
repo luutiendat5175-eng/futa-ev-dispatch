@@ -3,7 +3,7 @@ import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { fetchAllPages } from '@/infrastructure/supabase/fetchAllPages';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 
-const SELECT='id,task_id,event_type,from_status,to_status,occurred_at,latitude,longitude,gps_accuracy_m,note,metadata,actor_profile_id,profiles!task_events_actor_profile_id_fkey(full_name,employee_code),dispatch_tasks(daily_plan_id,to_station_id,from_depot_id,vehicles(license_plate),daily_vehicle_schedules(plan_route_ends(route_code)),charging_stations(name),depots(name))';
+const SELECT='id,task_id,event_type,from_status,to_status,occurred_at,latitude,longitude,gps_accuracy_m,note,metadata,actor_profile_id,profiles!task_events_actor_profile_id_fkey(full_name,employee_code),dispatch_tasks(daily_plan_id,status,updated_at,daily_plans(service_date),to_station_id,from_depot_id,vehicles(license_plate),daily_vehicle_schedules(plan_route_ends(route_code)),charging_stations(name),depots(name))';
 export async function GET(request: Request) {
   let actor; try { actor = await getCurrentUserContext(); } catch (caught) {
     if (caught instanceof UnauthenticatedError) return NextResponse.json({ error: { message: 'Bạn cần đăng nhập.' } }, { status: 401 }); throw caught;
@@ -33,5 +33,5 @@ export async function GET(request: Request) {
       ||additional.has(event.dispatch_tasks?.daily_plan_id+':'+event.dispatch_tasks?.to_station_id));
   }
   result=result.filter(event=>(!stationId||event.dispatch_tasks?.to_station_id===stationId)&&(!search||`${event.dispatch_tasks?.vehicles?.license_plate??''} ${event.dispatch_tasks?.daily_vehicle_schedules?.plan_route_ends?.route_code??''} ${event.profiles?.full_name??''} ${event.profiles?.employee_code??''}`.toLowerCase().includes(search)));
-  return NextResponse.json({events:result,truncated:!all&&events.length===1000});
+  return NextResponse.json({events:result,canRollback:['admin','dieu_phoi'].includes(actor.role),truncated:!all&&events.length===1000});
 }

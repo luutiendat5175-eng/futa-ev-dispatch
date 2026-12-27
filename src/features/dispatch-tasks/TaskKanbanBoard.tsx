@@ -34,6 +34,7 @@ export function TaskKanbanBoard({ tasks, scope, actor, focusOnTrip = false, onTa
         const overdue = !locked && isTaskOverdue(task, now);
         return <article key={task.id} className={`task-card${overdue ? ' overdue' : ''}${locked ? ' task-card-locked' : ''}`}>
           <strong className="task-plate">{task.vehiclePlate ?? 'Chưa có biển số'}</strong>
+          {task.previousShiftDate && <span className="task-note">Chuyến ca {task.previousShiftDate.split('-').reverse().join('/')} chưa kết thúc</span>}
           {task.routing?.station_name && <span className="task-destination">Trạm: {task.routing.station_name}</span>}
           {task.routing?.transfer_station_name && <strong className="task-destination">Chuyển tới {task.routing.transfer_station_name}</strong>}
           {task.trangThai === 'nhan_xe_dau_ben' && task.routing?.previous_station_name && <span className="task-note">Đổi đích: {task.routing.previous_station_name} → {task.routing.station_name}</span>}

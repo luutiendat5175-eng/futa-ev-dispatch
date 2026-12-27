@@ -12,11 +12,17 @@ export async function POST(request: Request, context: RouteContext<'/api/v1/task
     const body = await request.json();
     if (typeof body.targetStatus !== 'string') return NextResponse.json({ error: { code: 'STATUS_REQUIRED', message: 'Chọn trạng thái cần rollback.' } }, { status: 400 });
     const { taskId } = await context.params;
-    const { data, error } = await createUserAccessTokenClient(token).rpc('rollback_dispatch_task', { p_task_id: taskId, p_target_status: body.targetStatus, p_note: typeof body.note === 'string' ? body.note.slice(0, 500) : null });
+    const cancelMistaken = body.mode === 'cancel_mistaken';
+    if (cancelMistaken && (body.targetStatus !== 'chua_sac' || typeof body.updatedAt !== 'string' || !Number.isFinite(Date.parse(body.updatedAt)) || typeof body.note !== 'string' || !body.note.trim())) return NextResponse.json({ error: { message: 'Nhập lý do và tải lại trạng thái xe trước khi hủy lượt nhận.' } }, { status: 400 });
+    const writer = createUserAccessTokenClient(token);
+    const { data, error } = cancelMistaken
+      ? await writer.rpc('cancel_mistaken_receiving', { p_task: taskId, p_expected: body.updatedAt, p_note: body.note.trim().slice(0, 450) })
+      : await writer.rpc('rollback_dispatch_task', { p_task_id: taskId, p_target_status: body.targetStatus, p_note: typeof body.note === 'string' ? body.note.slice(0, 500) : null });
     if (error) {
-      const message = error.message === 'TASK_ROLLBACK_STATION_FORBIDDEN'
-        ? 'Điều phối chỉ được rollback task thuộc trạm mình được phân công.'
-        : error.message;
+      const message = error.message.includes('TASK_CORRECTION_HAS_COMPLETED_WORK') ? 'Xe đã có chuyến hoàn thành. Không hủy nhận theo cách này; cần đối soát công trước.'
+        : error.message.includes('TASK_CORRECTION_CHANGED') ? 'Xe vừa thay đổi. Hãy tải lại lịch sử và kiểm tra trước khi thao tác.'
+        : error.code === 'PGRST202' ? 'Cần chạy migration 202612270001 để xử lý lượt nhận nhầm.'
+        : error.message === 'TASK_ROLLBACK_STATION_FORBIDDEN' ? 'Điều phối chỉ được rollback task thuộc trạm mình được phân công.' : error.message;
       return NextResponse.json({ error: { code: 'ROLLBACK_FAILED', message } }, { status: 409 });
     }
     return NextResponse.json({ event: data });

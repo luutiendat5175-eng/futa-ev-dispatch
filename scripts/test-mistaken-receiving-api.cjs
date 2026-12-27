@@ -1,0 +1,16 @@
+const fs=require('node:fs'),path=require('node:path'),Module=require('node:module'),ts=require('typescript'),assert=require('node:assert/strict');
+let role='admin',rpcError=null,calls=[];
+const db={rpc:async(name,args)=>{calls.push({name,args});return {data:{id:'event'},error:rpcError};}};
+const name=path.resolve('src/app/api/v1/tasks/[taskId]/rollback/route.ts'),m=new Module(name,module);m.filename=name;m.paths=Module._nodeModulePaths(path.dirname(name));
+m.require=id=>id==='@/infrastructure/supabase/server'?{createUserAccessTokenClient:()=>db}:id==='@/infrastructure/auth/getCurrentUserContext'?{getCurrentUserContext:async()=>({userId:'admin',role}),UnauthenticatedError:class extends Error{}}:id.startsWith('@/')?require(path.resolve('src/'+id.slice(2))):require(id);
+const permissions=path.resolve('src/shared/permissions/permissionMatrix.ts'),p=new Module(permissions,module);p._compile(ts.transpileModule(fs.readFileSync(permissions,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,permissions);const base=m.require;m.require=id=>id==='@/shared/permissions/permissionMatrix'?p.exports:base(id);
+m._compile(ts.transpileModule(fs.readFileSync(name,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,name);
+(async()=>{const body={mode:'cancel_mistaken',targetStatus:'chua_sac',updatedAt:'2026-12-27T00:00:00Z',note:'Dữ liệu thử, xe chưa di chuyển'};
+ const call=(b=body,token=true)=>m.exports.POST(new Request('http://test/rollback',{method:'POST',headers:{'Content-Type':'application/json',...(token?{authorization:'Bearer fake-test-token'}:{})},body:JSON.stringify(b)}),{params:Promise.resolve({taskId:'task'})});
+ role='lai_xe';assert.equal((await call()).status,403);assert.equal(calls.length,0);role='admin';assert.equal((await call(body,false)).status,401);assert.equal((await call({...body,note:''})).status,400);assert.equal((await call({...body,targetStatus:'giao_tram_sac'})).status,400);
+ assert.equal((await call()).status,200);assert.equal(calls.at(-1).name,'cancel_mistaken_receiving');assert.deepEqual(calls.at(-1).args,{p_task:'task',p_expected:body.updatedAt,p_note:body.note});
+ rpcError={message:'TASK_CORRECTION_HAS_COMPLETED_WORK'};let r=await call();assert.equal(r.status,409);assert.match((await r.json()).error.message,/đối soát công/);
+ rpcError={message:'TASK_CORRECTION_CHANGED'};r=await call();assert.equal(r.status,409);assert.match((await r.json()).error.message,/tải lại/);
+ rpcError=null;assert.equal((await call({targetStatus:'giao_tram_sac',note:'Legacy manager action'})).status,200);assert.equal(calls.at(-1).name,'rollback_dispatch_task');
+ console.log('PASS mistaken receipt API: role and session checks, required reason/version, no completion impersonation, checked function, completed-work and concurrent-change errors, legacy manager flow intact');
+})().catch(e=>{console.error(e);process.exitCode=1});
