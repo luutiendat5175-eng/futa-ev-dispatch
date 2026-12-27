@@ -9,7 +9,7 @@ import styles from './PlanManagement.module.css';
 import { ChargeDispatchPanel } from './ChargeDispatchPanel';
 import { flowLabel, type RoadPair, type StationVehicle } from '@/domain/operating-plans/chargeDispatch';
 
-type Change = { routeCode: string; routeEnd: string; fromStation: string; toStation: string; vehicles: number; outboundKm?: number | null; returnKm?: number | null };
+type Change = { routeCode: string; routeEnd: string; fromStation: string; toStation: string; fromDepot?: string; toDepot?: string; vehicles: number; outboundKm?: number | null; returnKm?: number | null };
 type Preview = { token: string; planName: string; changes: Change[]; newShift: boolean; canApply?: boolean; stationDecisions?: StationVehicle[]; missingPairs?: RoadPair[]; unknownCount?: number };
 type ImportPreview = { token: string; number: number; unchanged: boolean; rowCount: number; missingKm: number; added: number; changed: number; removed: number; transfersChanged: boolean; details: string[] };
 type Library = { scenarios: Scenario[]; nextNumber: number; canApply: boolean; canChooseFlow?: boolean; plan: { service_date: string; operating_config_id: string; version?: number } | null; current: { scenario_id: string; scenario_revision: number } | null };
@@ -36,6 +36,7 @@ export function PlanManagement({ onManual }: { onManual?: () => void }) {
   const initialized = useRef(false);
   const scenarios = data?.scenarios ?? [];
   const chosen = scenarios.find(item => item.id === selected);
+  const activeScenario = scenarios.find(item => item.id === data?.current?.scenario_id);
 
   useEffect(() => {
     let active = true;
@@ -151,6 +152,9 @@ export function PlanManagement({ onManual }: { onManual?: () => void }) {
         {data?.current?.scenario_id === item.id && <small>Đang dùng v{data.current.scenario_revision} · {data.plan?.service_date}</small>}</td>
         <td>{item.revision ? 'v' + item.revision : 'Chưa có dữ liệu'}</td><td>{item.effective_from ?? '—'}</td></tr>)}</tbody>
     </table></div>
+    {activeScenario && data?.current && data.plan && activeScenario.revision !== data.current.scenario_revision && <p role="status" className={styles.notice}>
+      Ca {data.plan.service_date} đang dùng PA{activeScenario.number} v{data.current.scenario_revision}. Bản mới nhất là v{activeScenario.revision}; import PA chưa thay đổi ca này.
+    </p>}
     <div className={styles.apply}>
       <label>Phương án<select aria-label="Phương án" disabled={busy || Boolean(importPreview)} value={selected} onChange={event => { setSelected(event.target.value); setPreview(null); }}>
         <option value="">Chọn PA</option>{scenarios.map(item => <option key={item.id} value={item.id}>{scenarioLabel(item)}</option>)}</select></label>
@@ -166,6 +170,7 @@ export function PlanManagement({ onManual }: { onManual?: () => void }) {
     {preview && <div className={styles.preview}><h3>{preview.planName} · {serviceDate}</h3>
       <p>{preview.newShift ? 'Tạo ca mới từ phương án này.' : preview.changes.length + ' đầu bến có thay đổi.'}</p>
       {preview.changes.map((change, index) => <p key={index}>Tuyến {change.routeCode} · {change.routeEnd}<br />{change.fromStation} → {change.toStation} · {change.vehicles} xe
+        {change.fromDepot && change.toDepot && change.fromDepot !== change.toDepot && <small>Bãi đậu: {change.fromDepot} → {change.toDepot} · chỉ cập nhật xe chưa bắt đầu chuyến</small>}
         {change.outboundKm != null && <small>Bãi → trạm: {change.outboundKm} km · Trạm → bãi: {change.returnKm ?? '—'} km</small>}</p>)}
       {(preview.stationDecisions?.length ?? 0) > 0 && <p>Xe tại trạm: {preview.stationDecisions?.filter(row => row.decision === 'return').length} trả bãi · {preview.stationDecisions?.filter(row => row.decision === 'transfer').length} chuyển trạm · {preview.unknownCount ?? 0} cần chọn.</p>}
       {(preview.stationDecisions?.length ?? 0) > 0 && <details><summary>Chi tiết xe trả bãi / chuyển trạm</summary>

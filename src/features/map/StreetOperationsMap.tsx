@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { YardLocation } from "@/components/yard-map/YardMapCanvas";
 import { authFetch } from '@/infrastructure/auth/authFetch';
 
-type Staff = { vehiclePlate: string; employeeName: string; occurredAt: string; stationId?: string; depotId?: string; originStationId?: string; kind: "outbound" | "station" | "inbound" | "depot"; isLate?: boolean; dueAt?: string };
+import type { MapStaffLocation as Staff } from '@/domain/map/staffLocations';
 type LeafletMap = { setView: (center: [number, number], zoom: number) => LeafletMap; remove: () => void; invalidateSize: () => void; addLayer: (layer: unknown) => void };
 type LeafletLayerGroup = { clearLayers: () => void };
 type LeafletApi = {

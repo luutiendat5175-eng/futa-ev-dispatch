@@ -19,7 +19,7 @@ export function planErrorResponse(error: unknown) {
     ['PLAN_SHIFT_CLOSED', 'Ca này đã kết thúc, hãy chọn ngày vận doanh đang hoạt động.', 409],
     ['PLAN_PREVIEW_CHANGED', 'Dữ liệu ca vừa thay đổi. Hãy đối chiếu lại trước khi áp dụng.', 409],
     ['PLAN_MISSING_ENDS', 'Phương án thiếu tuyến hoặc đầu bến của ca hiện tại.', 422],
-    ['PLAN_DEPOT_CHANGED', 'Bãi trả xe phải trùng bãi đậu đêm ban đầu.', 422],
+    ['PLAN_DEPOT_CHANGED', 'Không đổi bãi cho xe đã bắt đầu chuyến hoặc khi chuyển PA dự phòng. Chỉ cập nhật bãi trong phiên bản PA1 mới cho xe chưa thực hiện chuyến.', 422],
     ['PLAN_DISTANCE_REQUIRED', 'Cần nhập đủ cự ly chiều đi và chiều về trong phương án.', 422],
     ['PLAN_TRANSFER_DISTANCE_REQUIRED', 'Còn cặp điểm thiếu km. Hãy tính km còn thiếu từ tọa độ hoặc bổ sung định mức trong PA rồi đối chiếu lại.', 422],
     ['PLAN_INACTIVE_LOCATION', 'Phương án sử dụng địa điểm đang ngừng hoạt động.', 422],
