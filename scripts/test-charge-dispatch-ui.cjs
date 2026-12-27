@@ -29,6 +29,8 @@ async function main(){
             assert.equal(role,'admin');calculated++;ready=true;json={message:'Đã tính 1 cặp điểm.'};
           }else if(body.action==='prepare-transfers'){
             assert.equal(role,'admin');prepared++;json={message:'An Phú Đông → Đỗ Mười: 7.25 km · khoảng 18 phút'};
+          }else if(body.action==='zero-distances'){
+            assert.equal(role,'admin');json={message:'Hai chiều: 7.25 km / 8.15 km. Chưa sửa định mức PA.'};
           }
         }else json={serviceDate:'2026-12-25',canSetPolicy:role==='admin',policy:{targetSoc,maxAgeMinutes:20},vehicles};
       }
@@ -68,6 +70,8 @@ async function main(){
     await page.getByText('Đã áp dụng PA2 cho ngày 2026-12-25.',{exact:true}).waitFor();assert.equal(applied,1);
     await page.getByRole('button',{name:'Chuẩn bị km chuyển trạm',exact:true}).click();
     await page.getByText('An Phú Đông → Đỗ Mười: 7.25 km · khoảng 18 phút',{exact:true}).waitFor();assert.equal(prepared,1);assert.equal(applied,1,'Preparing norms cannot apply the PA');
+    await page.getByRole('button',{name:'Kiểm tra km 0',exact:true}).click();
+    await page.getByText('Hai chiều: 7.25 km / 8.15 km. Chưa sửa định mức PA.',{exact:true}).waitFor();assert.equal(applied,1);
     await page.setViewportSize({width:1440,height:1000});
     await page.locator('section').filter({has:page.getByRole('heading',{name:'Phương án đậu đêm',exact:true})}).screenshot({path:'artifacts/operating-plans/charge-dispatch-desktop.png'});
     assert.deepEqual(errors,[]);console.log('PASS mobile/desktop charge dispatch: scoped operator choices, admin threshold, blocked missing km, preparation, confirmation and role visibility');

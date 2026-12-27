@@ -23,6 +23,8 @@ Sau deploy, admin chọn PA và ngày vận doanh → **Đối chiếu trước 
 
 Để kiểm tra ORS hoặc chuẩn bị trước khi xe tới trạm: chọn PA đích và ngày vận doanh, bấm **Chuẩn bị km chuyển trạm**. Hệ thống so sánh trạm hiện tại với PA đích, gom các đầu bến trùng cặp trạm thành một yêu cầu, tính phần còn thiếu và hiển thị km/phút. Trạm cũ có thể đang ngừng hoạt động; vẫn dùng được tọa độ của trạm đó làm điểm đi. Nếu xe thực tế còn ở trạm khác với PA đang dùng, cặp trạm thực tế đó cũng được xét. Bước chuẩn bị chỉ ghi bộ nhớ cự ly, không chuyển PA, đổi xe hoặc sửa lịch sử. Nếu đã có định mức PA hoặc cự ly đã tính, hệ thống hiển thị và dùng lại thay vì gọi ORS lần nữa.
 
+Với định mức nhập bằng 0 nhưng bãi và trạm ở hai vị trí tách biệt, admin có thể bấm **Kiểm tra km 0**. Hệ thống tính riêng các chiều đang bằng 0 và hiển thị kết quả ORS; không tự sửa PA. Định mức dương và các dòng cùng vị trí được giữ nguyên. Sau khi đối soát, cập nhật file của đúng PA, bấm kiểm tra và xác nhận để lưu phiên bản mới. Không bấm áp dụng nếu chỉ muốn cập nhật thư viện PA.
+
 Nguồn hướng dẫn: [HeiGIT API](https://api.heigit.org/), [Vercel Environment Variables](https://vercel.com/docs/environment-variables/managing-environment-variables).
 
 ## Quyền thao tác

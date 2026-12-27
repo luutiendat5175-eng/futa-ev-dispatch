@@ -104,7 +104,7 @@ export function PlanManagement({ onManual }: { onManual?: () => void }) {
     try { await downloadWorkbook(path, filename); }
     catch (error) { setNotice(error instanceof Error ? error.message : 'Không tải được Excel.'); }
   }
-  async function calculateDistances(action: 'distances' | 'prepare-transfers' = 'distances') {
+  async function calculateDistances(action: 'distances' | 'prepare-transfers' | 'zero-distances' = 'distances') {
     if (busy || !chosen?.config_id) return;
     setBusy(true); setNotice(''); setPreview(null);
     try {
@@ -157,6 +157,7 @@ export function PlanManagement({ onManual }: { onManual?: () => void }) {
       <button type="button" disabled={busy || !chosen?.config_id} onClick={() => void download('/api/v1/export/overnight-plan?scenarioId=' + chosen?.id, 'PA' + chosen?.number + '-hien-tai.xlsx')}>Tải dữ liệu PA đã chọn</button>
       {data?.canApply && <><label>Ngày vận doanh<input aria-label="Ngày vận doanh" disabled={busy || Boolean(importPreview)} type="date" value={serviceDate} onChange={event => { setServiceDate(event.target.value); setPreview(null); }} required /></label>
         <button type="button" disabled={busy || !chosen?.config_id || !serviceDate || Boolean(importPreview)} onClick={() => void calculateDistances('prepare-transfers')}>Chuẩn bị km chuyển trạm</button>
+        <button type="button" disabled={busy || !chosen?.config_id || !serviceDate || Boolean(importPreview)} onClick={() => void calculateDistances('zero-distances')}>Kiểm tra km 0</button>
         <button type="button" disabled={busy || !chosen?.config_id || !serviceDate || Boolean(importPreview)} onClick={() => void act('preview')}>Đối chiếu trước khi áp dụng</button></>}
     </div>
     {serviceDate && data?.canChooseFlow && <ChargeDispatchPanel key={serviceDate + ':' + (data?.plan?.version ?? 0)} serviceDate={serviceDate} disabled={busy} onChange={() => setPreview(null)} />}

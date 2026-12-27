@@ -4,7 +4,7 @@ import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/au
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { planErrorResponse } from '@/infrastructure/operating-plans/errors';
 import { prepareRoadDistances } from '@/infrastructure/operating-plans/roadDistance';
-import { findTransferDistancePairs } from '@/infrastructure/operating-plans/prepareTransferDistances';
+import { findTransferDistancePairs, findZeroDistancePairs } from '@/infrastructure/operating-plans/prepareTransferDistances';
 
 export const maxDuration = 60;
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -13,6 +13,7 @@ const input = z.discriminatedUnion('action', [
   z.object({ action: z.literal('choices'), serviceDate: date, choices: z.array(z.object({ taskId: z.string().uuid(), updatedAt: z.string().datetime({ offset: true }), decision: z.enum(['auto', 'return', 'transfer']) })).min(1).max(2000) }),
   z.object({ action: z.literal('distances'), serviceDate: date, scenarioId: z.string().uuid(), configId: z.string().uuid() }),
   z.object({ action: z.literal('prepare-transfers'), serviceDate: date, scenarioId: z.string().uuid(), configId: z.string().uuid() }),
+  z.object({ action: z.literal('zero-distances'), serviceDate: date, scenarioId: z.string().uuid(), configId: z.string().uuid() }),
 ]);
 
 export async function GET(request: Request) {
@@ -56,6 +57,18 @@ export async function POST(request: Request) {
     const { data: preview, error } = await db.rpc('apply_numbered_scenario', { p_actor: actor.userId, p_scenario: body.scenarioId,
       p_config: body.configId, p_service_date: body.serviceDate, p_preview: true, p_token: null });
     if (error) throw error;
+    if (body.action === 'zero-distances') {
+      const before = await findZeroDistancePairs(db, body.configId);
+      const results = before.pending.length ? await prepareRoadDistances(db, actor.userId, before.pending) : [];
+      const checked = await findZeroDistancePairs(db, body.configId);
+      return NextResponse.json({ repairs: checked.repairs, results, remaining: checked.pending.length, message: [
+        `Có ${checked.repairs.length} đầu bến ghi 0 km ở hai vị trí tách biệt.`,
+        ...checked.available.map(row => `${row.pair}: ${row.km} km · khoảng ${row.minutes} phút`),
+        ...results.filter(row => !row.saved).map(row => `${row.pair}: ${row.message}`),
+        checked.pending.length ? `Còn ${checked.pending.length} cặp chưa tính xong.` : 'Đã có cự ly hai chiều để đối chiếu.',
+        'Chưa sửa định mức PA. Cập nhật file PA và xác nhận phiên bản mới để lưu thay đổi.',
+      ].join('\n') });
+    }
     if (body.action === 'prepare-transfers') {
       const { pending, available } = await findTransferDistancePairs(db, body.configId, body.serviceDate);
       const results = pending.length ? await prepareRoadDistances(db, actor.userId, pending) : [];

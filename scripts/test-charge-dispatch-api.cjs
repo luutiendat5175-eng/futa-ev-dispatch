@@ -32,6 +32,7 @@ async function main(){
   role='dieu_do';assert.equal((await post({action:'choices',serviceDate:day,choices:[{taskId,decision:'return',updatedAt}]})).status,403);
   role='dieu_phoi';assert.equal((await post({action:'policy',serviceDate:day,targetSoc:95,maxAgeMinutes:20})).status,403);
   assert.equal((await post({action:'prepare-transfers',serviceDate:day,scenarioId:taskId,configId:taskId})).status,403);
+  assert.equal((await post({action:'zero-distances',serviceDate:day,scenarioId:taskId,configId:taskId})).status,403);
   assert.equal((await post({action:'choices',serviceDate:day,choices:[{taskId,decision:'return',updatedAt}]})).status,200);
   assert.equal(calls.at(-1).name,'save_plan_vehicle_dispositions');
   assert.equal((await GET(new Request('http://test/api?serviceDate='+day))).status,200);
