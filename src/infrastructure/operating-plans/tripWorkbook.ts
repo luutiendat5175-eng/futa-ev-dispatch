@@ -16,13 +16,14 @@ export function appendTripSheets(book: XLSX.WorkBook, report: Awaited<ReturnType
   ]), 'Sản lượng');
   XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([
     ['Mã chuyến', 'Ngày vận doanh', 'MSNV', 'Nhân viên', 'Biển số', 'Loại chuyến', 'Điểm đi', 'Điểm đến', 'Phương án', 'Phiên bản',
-      'Giờ nhận', 'Giờ giao', 'Trạng thái', 'Km định mức', 'Km phát sinh đã duyệt', 'Km ghi nhận', 'Lý do phát sinh', 'Số lần đổi đích'],
+      'Giờ nhận', 'Giờ giao', 'Trạng thái', 'Km định mức', 'Km phát sinh đã duyệt', 'Km ghi nhận', 'Lý do phát sinh', 'Số lần đổi đích', 'Nguồn km'],
     ...report.trips.map(trip => [trip.id, report.plan?.service_date, trip.profiles?.employee_code, trip.profiles?.full_name,
       trip.vehicles?.license_plate, tripKinds[trip.kind], trip.from_name, trip.to_name, trip.plan_name ?? 'Dữ liệu cũ',
       trip.plan_version ?? '', displayTripTime(trip.started_at), displayTripTime(trip.completed_at),
       trip.state === 'completed' ? 'Hoàn thành' : 'Đang đi', trip.distance_km ?? '', trip.adjustment_km,
       trip.state === 'completed' && trip.distance_km !== null ? Math.round((Number(trip.distance_km) + Number(trip.adjustment_km)) * 100) / 100 : '',
-      trip.adjustment_note ?? '', trip.reroutes.length]),
+      trip.adjustment_note ?? '', trip.reroutes.length,
+      trip.distance_source === 'openrouteservice' ? 'Tính từ tọa độ' : trip.distance_source === 'import' ? 'Định mức PA' : '']),
   ]), 'Chi tiết chuyến');
 }
 

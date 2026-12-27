@@ -1,0 +1,147 @@
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+
+exports.verify = async ({ pg, scalar, admin, driver, second, depot, a, b, c }) => {
+  const rows = (sql, values = []) => pg.query(sql, values).then(r => r.rows);
+  const before = await scalar("select jsonb_agg(to_jsonb(t) order by id) value from dispatch_trips t");
+  const charging = fs.readFileSync('supabase/migrations/202612170001_vehicle_readiness_and_charging.sql', 'utf8');
+  await pg.exec(charging.slice(charging.indexOf('create table if not exists public.vehicle_charging_observations'), charging.indexOf('alter table public.vehicle_shift_reports enable')));
+  await pg.exec(fs.readFileSync('supabase/migrations/202612250001_charge_aware_plan_switch.sql', 'utf8'));
+  const after = await scalar("select jsonb_agg(to_jsonb(t)-'distance_source'-'distance_metadata' order by id) value from dispatch_trips t");
+  assert.deepEqual(after, before, 'Migration cannot recalculate historical trips');
+  const manager = randomUUID();
+  await pg.query('insert into auth.users values($1)', [manager]);
+  await pg.query("insert into profiles(id,employee_code,full_name,role) values($1,'DD','Điều phối','dieu_phoi')", [manager]);
+  await pg.query('insert into employee_station_base_assignments values($1,$2,true)', [manager,a]);
+  for (const [id,x,y] of [[a,10.8,106.6],[b,10.9,106.7],[c,11,106.8]]) await pg.query('update charging_stations set x=$2,y=$3 where id=$1',[id,x,y]);
+  await pg.query('update depots set x=10.81,y=106.61 where id=$1',[depot]);
+  const day = '2099-03-01';
+  const plan = (await scalar('select to_jsonb(snapshot_active_overnight_config($1,$2)) value',[day,admin])).id;
+  await pg.query("update daily_plans set shift_started_at=clock_timestamp()-interval '6 hours',shift_ends_at=clock_timestamp()+interval '6 hours' where id=$1",[plan]);
+  const end = await scalar('select id value from plan_route_ends where daily_plan_id=$1',[plan]);
+  const baselineKm = await scalar('select return_km value from plan_route_ends where id=$1',[end]);
+  const family = (await rows('select * from operating_scenarios where number=2'))[0];
+  const source = await scalar('select jsonb_agg(to_jsonb(e)) value from overnight_plan_config_ends e where config_id=$1',[family.current_config_id]);
+  const config = await scalar('select save_numbered_scenario($1,$2,$3,$4,$5,$6,$7,$8,$9) value', [
+    admin,family.id,'Mất điện',day,'test.xlsx',JSON.stringify(source),'[]',family.current_config_id,2,
+  ]);
+  const preview = () => scalar('select apply_numbered_scenario($1,$2,$3,$4,true) value',[admin,family.id,config.id,day]);
+  const apply = async token => scalar('select apply_numbered_scenario($1,$2,$3,$4,false,$5) value',[admin,family.id,config.id,day,token??(await preview()).token]);
+  const policy = (soc, actor=admin) => pg.query('select save_plan_charge_policy($1,$2,$3,20)',[actor,day,soc]);
+  const choose = async (taskId,decision,actor=manager) => {
+    const updatedAt=await scalar('select updated_at::text value from dispatch_tasks where id=$1',[taskId]);
+    return pg.query('select save_plan_vehicle_dispositions($1,$2,$3)',[actor,day,JSON.stringify([{taskId,decision,updatedAt}])]);
+  };
+  const act = async (task,actor,next) => {
+    await pg.query("select set_config('request.jwt.claim.sub',$1,false)",[actor]);
+    return scalar('select to_jsonb(transition_dispatch_task($1,$2,0,0)) value',[task,next]);
+  };
+  let index=0;
+  const create = async (soc,state='charging',parked=true) => {
+    const vehicle=randomUUID(),schedule=randomUUID(),task=randomUUID();
+    await pg.query("insert into vehicles(id,license_plate,vehicle_type_code) values($1,$2,'B30')",[vehicle,'TEST'+(++index)]);
+    await pg.query("insert into daily_vehicle_schedules(id,daily_plan_id,vehicle_id,plan_route_end_id,earliest_departure_at,lct_at) values($1,$2,$3,$4,clock_timestamp()+interval '4 hours',clock_timestamp()+interval '2 hours')",[schedule,plan,vehicle,end]);
+    await pg.query('insert into dispatch_tasks(id,daily_plan_id,daily_vehicle_schedule_id,vehicle_id,from_depot_id,to_station_id,assigned_profile_id) values($1,$2,$3,$4,$5,$6,$7)',[task,plan,schedule,vehicle,depot,a,driver]);
+    await act(task,driver,'nhan_xe_dau_ben');
+    if (parked) await act(task,driver,'giao_tram_sac');
+    if (soc!=null) await pg.query(`insert into vehicle_charging_observations(daily_plan_id,vehicle_id,station_id,session_id,state,soc,started_at,finished_at,observed_at,source)
+      values($1,$2,$3,$4,$5,$6,clock_timestamp(),case when $5='finished' then clock_timestamp() end,clock_timestamp(),'excel')`,[plan,vehicle,a,randomUUID(),state,soc]);
+    return {task,vehicle};
+  };
+  const full=await create(98),low=await create(40,'finished'),unknown=await create(null),forcedReturn=await create(30),forcedTransfer=await create(100),stale=await create(100),moving=await create(null,'charging',false);
+  await pg.query("update vehicle_charging_observations set started_at=clock_timestamp()-interval '40 minutes',observed_at=clock_timestamp()-interval '30 minutes' where vehicle_id=$1",[stale.vehicle]);
+  await assert.rejects(policy(90,manager),/PLAN_FORBIDDEN/);
+  await policy(90);
+  let read=await scalar('select read_plan_charge_dispatch($1,$2) value',[manager,day]);
+  assert.equal(read.vehicles.find(v=>v.taskId===full.task).decision,'return');
+  assert.equal(read.vehicles.find(v=>v.taskId===low.task).decision,'transfer','Finished session is not proof of full charge');
+  assert.equal(read.vehicles.find(v=>v.taskId===unknown.task).decision,'unknown');
+  assert.equal(read.vehicles.find(v=>v.taskId===stale.task).decision,'unknown','Old full SOC cannot authorize a current return');
+  const blocked=await preview(); assert.equal(blocked.canApply,false); assert.equal(blocked.unknownCount,2);
+  await assert.rejects(apply(blocked.token),/PLAN_DISPOSITION_REQUIRED/);
+  await assert.rejects(choose(unknown.task,'transfer',driver),/PLAN_DISPOSITION_FORBIDDEN/);
+  const staleStamp=await scalar('select updated_at::text value from dispatch_tasks where id=$1',[unknown.task]);
+  await pg.query('update dispatch_tasks set updated_at=clock_timestamp() where id=$1',[unknown.task]);
+  await assert.rejects(pg.query('select save_plan_vehicle_dispositions($1,$2,$3)',[manager,day,JSON.stringify([{taskId:unknown.task,decision:'return',updatedAt:staleStamp}])]),/PLAN_DISPOSITION_CHANGED/);
+  await choose(unknown.task,'transfer'); await choose(forcedReturn.task,'return'); await choose(forcedTransfer.task,'transfer'); await choose(stale.task,'transfer');
+  await pg.query('update charging_stations set is_active=false where id=$1',[a]);
+  let review=await preview();
+  assert.equal(review.canApply,false); assert.equal(review.missingPairs.length,1);
+  assert.equal(review.missingPairs[0].fromId,a); assert.equal(review.missingPairs[0].toId,b);
+  await assert.rejects(apply(review.token),/PLAN_TRANSFER_DISTANCE_REQUIRED/);
+  const pair=review.missingPairs[0];
+  await pg.query('select save_road_distance($1,$2,7.25,18)',[admin,JSON.stringify(pair)]);
+  review=await preview(); assert.equal(review.canApply,true);
+  await policy(95);
+  await assert.rejects(apply(review.token),/PLAN_PREVIEW_CHANGED/);
+  const movingId=await scalar("select id value from dispatch_trips where task_id=$1 and state='active'",[moving.task]);
+  const countBefore=await scalar('select count(*)::int value from dispatch_trips where daily_plan_id=$1',[plan]);
+  await apply();
+  await policy(99);
+  assert.equal((await scalar('select station_vehicle_disposition($1) value',[full.task])).decision,'transfer','Raising the threshold reevaluates automatic returns');
+  await policy(95);
+  assert.equal(await scalar('select count(*)::int value from dispatch_trips where daily_plan_id=$1',[plan]),countBefore,'A plan switch cannot create physical trips');
+  for (const item of [full,forcedReturn]) {
+    const t=(await rows('select * from dispatch_tasks where id=$1',[item.task]))[0];
+    assert.equal(t.to_station_id,a); assert.equal(t.routing.return_km,Number(baselineKm));
+    assert.equal(t.routing.transfer_station_id,undefined); assert.equal(t.routing.dispatch_disposition,'return');
+  }
+  assert.equal(await scalar("select routing->>'transfer_station_id' value from dispatch_tasks where id=$1",[low.task]),b);
+  assert.equal(await scalar("select (routing->>'transfer_distance_km')::numeric value from dispatch_tasks where id=$1",[low.task]),'7.25');
+  assert.equal(await scalar("select id value from dispatch_trips where task_id=$1 and state='active'",[moving.task]),movingId);
+  await act(moving.task,driver,'giao_tram_sac');
+  assert.equal(await scalar("select count(*)::int value from dispatch_trips where task_id=$1 and state='completed'",[moving.task]),1);
+  await choose(forcedTransfer.task,'return'); await apply();
+  assert.equal(await scalar("select (routing->>'return_km')::numeric value from dispatch_tasks where id=$1",[forcedTransfer.task]),baselineKm,'Cancelling a pending transfer restores original return norm');
+  await act(full.task,second,'nhan_tram_sac');
+  await act(full.task,second,'hoan_thanh');
+  assert.equal(await scalar("select distance_km value from dispatch_trips where task_id=$1 and kind='return'",[full.task]),baselineKm);
+  await act(low.task,second,'nhan_xe_dau_ben');
+  assert.equal(await scalar("select eta_at>clock_timestamp()+interval '17 minutes' value from dispatch_tasks where id=$1",[low.task]),true,'The transfer ETA starts when that leg is received');
+  const transferId=await scalar("select id value from dispatch_trips where task_id=$1 and kind='transfer'",[low.task]);
+  assert.equal(await scalar('select distance_source value from dispatch_trips where id=$1',[transferId]),'openrouteservice');
+  assert.equal(await scalar('select distance_km value from dispatch_trips where id=$1',[transferId]),'7.25');
+  assert.equal(await scalar("select routing ? 'station_return_snapshot' value from dispatch_tasks where id=$1",[low.task]),false);
+  await act(low.task,second,'giao_tram_sac');
+  await act(low.task,driver,'nhan_tram_sac');
+  await act(low.task,driver,'hoan_thanh');
+  await pg.query('update charging_stations set is_active=true where id=$1',[a]);
+  assert.equal(await scalar("select to_id value from dispatch_trips where task_id=$1 and kind='return'",[low.task]),depot);
+  const norm=await scalar('select outbound_km value from overnight_plan_config_ends where config_id=$1',[config.id]);
+  assert.equal(norm,'23.00','Coordinate calculation cannot replace imported kilometres');
+  await pg.query('update charging_stations set x=x+0.001 where id=$1',[b]);
+  assert.equal(await scalar("select count(*)::int value from cached_road_distance('station',$1,'station',$2)",[a,b]),0,'Editing coordinates invalidates the cached pair');
+  assert.equal(await scalar('select distance_km value from dispatch_trips where id=$1',[transferId]),'7.25','Historical kilometres survive coordinate edits');
+  const reportRows=await rows("select t.*,jsonb_build_object('full_name',p.full_name,'employee_code',p.employee_code) profiles,jsonb_build_object('license_plate',v.license_plate) vehicles from dispatch_trips t join profiles p on p.id=t.driver_id join vehicles v on v.id=t.vehicle_id where t.daily_plan_id=$1 and t.state<>'cancelled'",[plan]);
+  await require('./test-scenario-trip-report.cjs').verify({plan:{id:plan,service_date:day,source_name:'PA2'},trips:reportRows,stations:[],expectedCount:10,expectedKm:405.25});
+  for(const name of ['save_plan_charge_policy(uuid,date,numeric,integer)','save_plan_vehicle_dispositions(uuid,date,jsonb)','save_road_distance(uuid,jsonb,numeric,integer)'])
+    assert.equal(await scalar(`select has_function_privilege('authenticated','public.${name}','execute') value`),false);
+  const missingFamily=(await rows('select * from operating_scenarios where number=3'))[0];
+  const missingConfig=await scalar('select save_numbered_scenario($1,$2,$3,$4,$5,$6,$7,$8,$9) value',[
+    admin,missingFamily.id,'Tự tính',day,'no-km.xlsx',JSON.stringify(source.map(e=>({...e,charging_station_id:c,outbound_km:null,return_km:null}))),'[]',missingFamily.current_config_id,3,
+  ]);
+  const nextDay='2099-03-02';
+  const missingPreview=await scalar('select apply_numbered_scenario($1,$2,$3,$4,true) value',[admin,missingFamily.id,missingConfig.id,nextDay]);
+  assert.equal(missingPreview.canApply,false); assert.equal(missingPreview.missingPairs.length,2);
+  for(const pair of missingPreview.missingPairs) await pg.query('select save_road_distance($1,$2,$3,42)',[admin,JSON.stringify(pair),pair.fromKind==='depot'?12.34:13.45]);
+  const readyPreview=await scalar('select apply_numbered_scenario($1,$2,$3,$4,true) value',[admin,missingFamily.id,missingConfig.id,nextDay]);
+  assert.equal(readyPreview.canApply,true);
+  await pg.query('select apply_numbered_scenario($1,$2,$3,$4,false,$5)',[admin,missingFamily.id,missingConfig.id,nextDay,readyPreview.token]);
+  const computedEnd=(await rows('select * from plan_route_ends where daily_plan_id=(select id from daily_plans where service_date=$1)',[nextDay]))[0];
+  assert.equal(computedEnd.outbound_km,'12.34'); assert.equal(computedEnd.return_km,'13.45');
+  assert.equal(computedEnd.metadata.distance_provenance.return_evidence.from_id,c);
+  assert.equal(await scalar('select outbound_km value from overnight_plan_config_ends where config_id=$1',[missingConfig.id]),null,'An immutable PA revision is not overwritten by a calculated norm');
+  const isolatedTask=randomUUID(),computedPlan=computedEnd.daily_plan_id;
+  await pg.query("insert into dispatch_tasks(id,daily_plan_id,from_depot_id,to_station_id,vehicle_id,status) values($1,$2,$3,$4,$5,'giao_tram_sac')",[isolatedTask,computedPlan,depot,c,unknown.vehicle]);
+  const isolatedStamp=await scalar('select updated_at::text value from dispatch_tasks where id=$1',[isolatedTask]);
+  await assert.rejects(pg.query('select save_plan_vehicle_dispositions($1,$2,$3)',[manager,nextDay,JSON.stringify([{taskId:isolatedTask,decision:'return',updatedAt:isolatedStamp}])]),/PLAN_DISPOSITION_FORBIDDEN/);
+  assert.equal((await scalar('select read_plan_charge_dispatch($1,$2) value',[manager,nextDay])).vehicles.length,0,'Other stations are not returned to an unassigned operator');
+  const approved=await scalar("select jsonb_build_object('km',distance_km,'source',source) value from resolved_station_transfer($1,$2,$3)",[family.current_config_id,a,b]);
+  assert.equal(approved.source,'import'); assert.equal(approved.km,7,'An imported transfer norm wins over the coordinate estimate');
+  const claim=await scalar('select claim_road_distance($1,$2) value',[admin,'pair-test']);assert.equal(claim.claimed,true);
+  assert.equal((await scalar('select claim_road_distance($1,$2) value',[admin,'pair-test'])).reason,'busy');
+  assert.equal((await scalar('select claim_road_distance($1,$2) value',[admin,'another-pair'])).reason,'rate');
+  await pg.exec(fs.readFileSync('supabase/checks/verify_202612250001_charge_aware_switch.sql','utf8'));
+  console.log('PASS charge-aware PA: thresholds, operator overrides, unknown SOC, frozen return km, one moving trip, station transfer distance, original depot, stale preview and unchanged history');
+};

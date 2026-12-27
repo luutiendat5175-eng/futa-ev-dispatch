@@ -2,16 +2,34 @@
 .heading, .actions { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; flex-wrap: wrap; }
 .heading h2 { margin: 0; font-size: 1.2rem; }
 .form, .apply { display: flex; align-items: end; flex-wrap: wrap; gap: 0.75rem; margin-top: 1rem; }
-.panel label { display: grid; gap: 0.35rem; }
-.panel input, .panel select { min-width: 0; max-width: 100%; border: 1px solid #94a3b8; border-radius: 0.4rem; padding: 0.5rem; font: inherit; }
-.panel button { padding: 0.55rem 0.75rem; border: 1px solid #0d9488; border-radius: 0.45rem; color: #0f766e; background: #fff; cursor: pointer; font: inherit; }
-.panel button:disabled { opacity: 0.5; cursor: default; }
+.panel label, .dispatch label { display: grid; gap: 0.35rem; }
+.panel input, .panel select, .dispatch input, .dispatch select { min-width: 0; max-width: 100%; border: 1px solid #94a3b8; border-radius: 0.4rem; padding: 0.5rem; font: inherit; }
+.panel button, .dispatch button { padding: 0.55rem 0.75rem; border: 1px solid #0d9488; border-radius: 0.45rem; color: #0f766e; background: #fff; cursor: pointer; font: inherit; }
+.panel button:disabled, .dispatch button:disabled { opacity: 0.5; cursor: default; }
 .notice { white-space: pre-wrap; overflow-wrap: anywhere; }
 .list { margin-top: 1rem; max-height: 24rem; overflow: auto; }
 .list table { width: 100%; border-collapse: collapse; text-align: left; }
 .list td, .list th { border-bottom: 1px solid #e2e8f0; padding: 0.55rem; }
 .list small { display: block; color: #0f766e; }
 .preview { margin-top: 1rem; border: 1px solid #0d9488; border-radius: 0.5rem; padding: 1rem; max-height: 28rem; overflow: auto; }
+.dispatch { margin-top: 1rem; padding: 1rem 0; border-top: 1px solid #94a3b8; }
+.dispatch h3 { margin: 0; }
+.dispatch input[type=checkbox] { width: 1.2rem; height: 1.2rem; cursor: pointer; }
+.dispatch table { min-width: 40rem; }
+.dispatch small, .preview small { display: block; font-size: .8rem; margin-top: .25rem; }
 :global(html.dark) .panel { background: #122033; }
 :global(html.dark) .list small { color: #5eead4; }
 @media (max-width: 600px) { .panel { padding: 0.75rem; } .form label, .apply label { width: 100%; } }
+@media (max-width: 600px) {
+  .dispatch .list { max-height: 28rem; }
+  .dispatch table, .dispatch tbody { display: block; min-width: 0; width: 100%; }
+  .dispatch thead { display: none; }
+  .dispatch tr { display: grid; grid-template-columns: 2rem minmax(0,1fr) minmax(0,1fr); gap: .35rem .5rem; border: 1px solid #94a3b8; border-radius: .5rem; padding: .7rem; margin-bottom: .5rem; }
+  .dispatch td { padding: 0; border: 0; overflow-wrap: anywhere; }
+  .choiceCell { grid-column: 1; grid-row: 1 / span 3; }
+  .plateCell { grid-column: 2 / span 2; font-weight: 700; }
+  .stationCell { grid-column: 2 / span 2; font-size: .9rem; }
+  .socCell { grid-column: 2; }
+  .socCell::before { content: 'Pin: '; }
+  .flowCell { grid-column: 3; }
+}

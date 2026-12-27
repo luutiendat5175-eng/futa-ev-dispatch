@@ -3,6 +3,13 @@ import { NextResponse } from 'next/server';
 export function planErrorResponse(error: unknown) {
   const { message = '', code } = (error ?? {}) as { message?: string; code?: string };
   const known = [
+    ['PLAN_DISPOSITION_FORBIDDEN', 'Bạn chỉ được phân luồng xe thuộc trạm được phân công.', 403],
+    ['PLAN_DISPOSITION_CHANGED', 'Xe vừa chuyển trạng thái. Hãy cập nhật danh sách và chọn lại.', 409],
+    ['PLAN_DISPOSITION_REQUIRED', 'Cần chọn trả bãi hoặc chuyển trạm cho xe chưa có dữ liệu pin hợp lệ.', 422],
+    ['ROUTE_KEY_REQUIRED', 'Cần thêm ORS_API_KEY vào Vercel để tự tính km đường bộ. Km đã có trong PA vẫn dùng bình thường.', 503],
+    ['ROUTE_COORDINATES_CHANGED', 'Tọa độ vừa thay đổi. Hãy tính lại cự ly.', 409],
+    ['ROUTE_COORDINATES_REQUIRED', 'Bổ sung tọa độ cổng ra/vào của bãi hoặc trạm trước khi tính km.', 422],
+    ['ROUTE_QUOTA', 'Đã đạt hạn mức dịch vụ tính đường. Dùng định mức đã duyệt hoặc thử lại sau.', 429],
     ['SCENARIO_VERSION_CHANGED', 'PA vừa có phiên bản mới. Hãy tải lại danh sách và kiểm tra file trước khi xác nhận.', 409],
     ['SCENARIO_SELECTION_REQUIRED', 'Hãy tải lại trang và chọn PA cần cập nhật hoặc thêm PA mới.', 409],
     ['SCENARIO_BASELINE_ONLY', 'PA1 là phương án mặc định; PA2, PA3 dùng để thay thế trong ca.', 409],
@@ -14,7 +21,7 @@ export function planErrorResponse(error: unknown) {
     ['PLAN_MISSING_ENDS', 'Phương án thiếu tuyến hoặc đầu bến của ca hiện tại.', 422],
     ['PLAN_DEPOT_CHANGED', 'Bãi trả xe phải trùng bãi đậu đêm ban đầu.', 422],
     ['PLAN_DISTANCE_REQUIRED', 'Cần nhập đủ cự ly chiều đi và chiều về trong phương án.', 422],
-    ['PLAN_TRANSFER_DISTANCE_REQUIRED', 'File PA cần định mức trong sheet “Điều chuyển trạm” cho các xe đang ở trạm hoặc đang chuyển trạm.', 422],
+    ['PLAN_TRANSFER_DISTANCE_REQUIRED', 'Còn cặp điểm thiếu km. Hãy tính km còn thiếu từ tọa độ hoặc bổ sung định mức trong PA rồi đối chiếu lại.', 422],
     ['PLAN_INACTIVE_LOCATION', 'Phương án sử dụng địa điểm đang ngừng hoạt động.', 422],
     ['TRIP_NOT_ADJUSTABLE', 'Chuyến chưa hoàn thành hoặc chưa có cự ly định mức.', 409],
     ['TRIP_ADJUSTMENT_INVALID', 'Nhập cự ly phát sinh hợp lệ và lý do điều chỉnh.', 422],

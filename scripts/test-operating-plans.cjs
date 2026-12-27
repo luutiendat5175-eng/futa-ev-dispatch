@@ -247,6 +247,7 @@ async function main() {
     const reportRows=(await pg.query("select t.*,jsonb_build_object('full_name',p.full_name,'employee_code',p.employee_code) profiles,jsonb_build_object('license_plate',v.license_plate) vehicles from dispatch_trips t join profiles p on p.id=t.driver_id join vehicles v on v.id=t.vehicle_id where t.daily_plan_id=$1 and t.state<>'cancelled'",[plan])).rows;
     await require('./test-scenario-trip-report.cjs').verify({plan:{id:plan,service_date:'2099-01-01',source_name:'PA1'},trips:reportRows,stations:[],expectedCount:5,expectedKm:107});
     console.log('PASS numbered PA revisions: one library row per PA, stale preview rejection, PA1 baseline/future dates, one rerouted trip, original return depot and exact Excel totals');
+    if (process.argv.includes('--charge-dispatch')) await require('./test-charge-aware-plan-switch.cjs').verify({ pg, scalar, admin, driver, second, depot, a, b, c });
   }
 
 }

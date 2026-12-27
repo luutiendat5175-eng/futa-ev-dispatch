@@ -10,7 +10,7 @@ export type Trip = {
   from_name: string; to_name: string; depot_name: string; station_id: string;
   plan_name: string | null; plan_version: number | null; started_at: string | null; completed_at: string | null;
   deadline_at: string | null; distance_km: number | null; adjustment_km: number; adjustment_note: string | null;
-  legacy: boolean; reroutes: unknown[];
+  legacy: boolean; reroutes: unknown[]; distance_source?: string | null;
   profiles: { full_name: string; employee_code: string } | null;
   vehicles: { license_plate: string } | null;
 };
@@ -38,7 +38,7 @@ export async function loadTripReport(actor: CurrentUserContext, params: URLSearc
   if (requestedStation && allowed && !allowed.includes(requestedStation)) throw new Error('Trạm không thuộc phạm vi được phân công.');
   const selectedStationId = actor.role === 'lai_xe' ? null : requestedStation;
   const trips = allowed && !allowed.length ? [] : await fetchAllPages<Trip>((from, to) => {
-    let query = db.from('dispatch_trips').select('id,driver_id,state,kind,from_name,to_name,depot_name,station_id,plan_name,plan_version,started_at,completed_at,deadline_at,distance_km,adjustment_km,adjustment_note,legacy,reroutes,profiles!dispatch_trips_driver_id_fkey(full_name,employee_code),vehicles(license_plate)')
+    let query = db.from('dispatch_trips').select('id,driver_id,state,kind,from_name,to_name,depot_name,station_id,plan_name,plan_version,started_at,completed_at,deadline_at,distance_km,adjustment_km,adjustment_note,legacy,reroutes,distance_source,profiles!dispatch_trips_driver_id_fkey(full_name,employee_code),vehicles(license_plate)')
       .eq('daily_plan_id', plan.id).neq('state', 'cancelled').order('started_at', { nullsFirst: false }).order('id').range(from, to);
     if (actor.role === 'lai_xe') query = query.eq('driver_id', actor.userId);
     if (allowed) query = query.in('station_id', allowed);

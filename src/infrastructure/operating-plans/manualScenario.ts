@@ -43,7 +43,7 @@ export async function saveManualScenario(actorId: string, body: Record<string, u
     route_end_name: text('routeEndName'), route_end_key: routeEndKey, overnight_depot_id: depot.id, charging_station_id: station.id,
     planned_vehicle_count: number('plannedVehicleCount'), mobilization_minutes: number('mobilizationMinutes'),
     buffer_minutes: number('bufferMinutes'), note: text('note') || null,
-    outbound_km: number('outboundKm'), return_km: number('returnKm'),
+    outbound_km: text('outboundKm') === '' ? null : number('outboundKm'), return_km: text('returnKm') === '' ? null : number('returnKm'),
   };
   const merged = mergePaRows(rows, [incoming]);
   const { data: family, error: familyError } = await db.from('operating_scenarios').select('id,number,label').eq('id', config.data.scenario_id).single();

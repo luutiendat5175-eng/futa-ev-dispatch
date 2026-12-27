@@ -20,7 +20,7 @@ export async function GET(request: Request) {
     const current = plan?.operating_config_id ? await db.from('overnight_plan_configs')
       .select('scenario_id,scenario_revision').eq('id', plan.operating_config_id).maybeSingle() : { data: null, error: null };
     if (current.error) throw current.error;
-    return NextResponse.json({ scenarios, nextNumber: Math.max(0, ...scenarios.map(item => item.number)) + 1, plan, current: current.data, canApply: actor.role === 'admin' });
+    return NextResponse.json({ scenarios, nextNumber: Math.max(0, ...scenarios.map(item => item.number)) + 1, plan, current: current.data, canApply: actor.role === 'admin', canChooseFlow: actor.role === 'admin' });
   } catch (error) {
     if (error instanceof UnauthenticatedError) return NextResponse.json({ error: { message: 'Bạn cần đăng nhập.' } }, { status: 401 });
     return planErrorResponse(error);
