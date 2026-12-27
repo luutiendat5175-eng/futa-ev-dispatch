@@ -4,6 +4,9 @@ import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/au
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { planErrorResponse } from '@/infrastructure/operating-plans/errors';
 import { readScenarioLibrary } from '@/infrastructure/operating-plans/scenarioData';
+import { prepareRoadDistances } from '@/infrastructure/operating-plans/roadDistance';
+
+export const maxDuration = 60;
 
 export async function GET(request: Request) {
   try {
@@ -28,7 +31,7 @@ export async function GET(request: Request) {
 }
 
 const actionSchema = z.object({
-  action: z.enum(['preview', 'apply', 'default']), configId: z.string().uuid(),
+  action: z.enum(['preview', 'apply', 'default', 'baseline-preview', 'baseline-apply', 'baseline-distances']), configId: z.string().uuid(),
   scenarioId: z.string().uuid().optional(),
   serviceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), token: z.string().max(100).optional(),
 });
@@ -44,6 +47,19 @@ export async function POST(request: Request) {
     const scenarios = await readScenarioLibrary(db);
     const selected = scenarios.find(item => item.config_id === configId && (!scenarioId || item.id === scenarioId));
     if (!selected) return planErrorResponse({ message: 'SCENARIO_VERSION_CHANGED' });
+    if (action.startsWith('baseline-')) {
+      if (selected.number !== 1 || !serviceDate) return planErrorResponse({ message: 'SCENARIO_BASELINE_ONLY' });
+      const { data, error } = await db.rpc('refresh_shift_baseline', {
+        p_actor: actor.userId, p_baseline: configId, p_service_date: serviceDate,
+        p_preview: action !== 'baseline-apply', p_token: token ?? null,
+      });
+      if (error) return planErrorResponse(error);
+      if (action === 'baseline-distances') {
+        const results = await prepareRoadDistances(db, actor.userId, data.missingPairs ?? []);
+        return NextResponse.json({ message: `Đã tính ${results.filter(row => row.saved).length} cặp điểm cho bãi gốc. ${results.filter(row => !row.saved).map(row => `${row.pair}: ${row.message}`).join(' ')} Đối chiếu bãi gốc lại trước khi xác nhận.`, results });
+      }
+      return NextResponse.json(data);
+    }
     const result = action === 'default'
       ? await db.rpc('set_default_overnight_scenario', { p_actor: actor.userId, p_config: configId })
       : serviceDate ? await db.rpc('apply_numbered_scenario', {

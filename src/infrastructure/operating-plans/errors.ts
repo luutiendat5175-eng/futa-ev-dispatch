@@ -14,6 +14,8 @@ export function planErrorResponse(error: unknown) {
     ['SCENARIO_SELECTION_REQUIRED', 'Hãy tải lại trang và chọn PA cần cập nhật hoặc thêm PA mới.', 409],
     ['SCENARIO_BASELINE_ONLY', 'PA1 là phương án mặc định; PA2, PA3 dùng để thay thế trong ca.', 409],
     ['PLAN_FORBIDDEN', 'Chỉ admin được chuyển phương án.', 403],
+    ['BASELINE_SHIFT_REQUIRED', 'Cần import Bảng tài cho ngày vận doanh trước khi cập nhật bãi gốc.', 409],
+    ['BASELINE_WORKED_DEPOT', 'Đầu bến cần đổi bãi đã có xe thực hiện chuyến. Hệ thống giữ nguyên bãi và km lịch sử; cần kiểm tra các xe này trước.', 409],
     ['PLAN_NOT_FOUND', 'Không tìm thấy phương án.', 404],
     ['PLAN_NOT_EFFECTIVE', 'Phương án chưa có hiệu lực trong ngày vận doanh này.', 409],
     ['PLAN_SHIFT_CLOSED', 'Ca này đã kết thúc, hãy chọn ngày vận doanh đang hoạt động.', 409],

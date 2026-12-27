@@ -10,7 +10,7 @@ import { ChargeDispatchPanel } from './ChargeDispatchPanel';
 import { flowLabel, type RoadPair, type StationVehicle } from '@/domain/operating-plans/chargeDispatch';
 
 type Change = { routeCode: string; routeEnd: string; fromStation: string; toStation: string; fromDepot?: string; toDepot?: string; vehicles: number; outboundKm?: number | null; returnKm?: number | null };
-type Preview = { token: string; planName: string; changes: Change[]; newShift: boolean; canApply?: boolean; stationDecisions?: StationVehicle[]; missingPairs?: RoadPair[]; unknownCount?: number };
+type Preview = { token: string; planName: string; changes: Change[]; newShift: boolean; baseline?: boolean; retainedTasks?: { taskId: string; plate: string; routeCode: string; depot: string }[]; canApply?: boolean; stationDecisions?: StationVehicle[]; missingPairs?: RoadPair[]; unknownCount?: number };
 type ImportPreview = { token: string; number: number; unchanged: boolean; rowCount: number; missingKm: number; added: number; changed: number; removed: number; transfersChanged: boolean; details: string[] };
 type Library = { scenarios: Scenario[]; nextNumber: number; canApply: boolean; canChooseFlow?: boolean; plan: { service_date: string; operating_config_id: string; version?: number } | null; current: { scenario_id: string; scenario_revision: number } | null };
 async function readPlans(date = ''): Promise<Library> {
@@ -88,16 +88,17 @@ export function PlanManagement({ onManual }: { onManual?: () => void }) {
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Chưa lưu được PA.'); }
     finally { setBusy(false); }
   }
-  async function act(action: 'preview' | 'apply') {
-    if (busy || !chosen?.config_id) return;
+  async function act(action: 'preview' | 'apply' | 'baseline-preview' | 'baseline-apply' | 'baseline-distances') {
+    const source = action.startsWith('baseline-') ? scenarios.find(item => item.number === 1) : chosen;
+    if (busy || !source?.config_id) return;
     setBusy(true); setNotice('');
     try {
       const response = await authFetch('/api/v1/operating-plans', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, scenarioId: chosen.id, configId: chosen.config_id, serviceDate, token: preview?.token }) });
+        body: JSON.stringify({ action, scenarioId: source.id, configId: source.config_id, serviceDate, token: preview?.token }) });
       const body = await response.json();
       if (!response.ok) { setPreview(null); throw new Error([body.error?.message, ...(body.error?.details ?? [])].filter(Boolean).join(' ')); }
-      if (action === 'preview') setPreview(body);
-      else { setPreview(null); setNotice('Đã áp dụng PA' + chosen.number + ' cho ngày ' + serviceDate + '.'); setData(await readPlans(serviceDate)); window.dispatchEvent(new Event('dispatch-tasks-refresh')); }
+      if (action === 'preview' || action === 'baseline-preview') setPreview(body);
+      else { setPreview(null); setNotice(action === 'baseline-distances' ? body.message : action === 'baseline-apply' ? 'Đã cập nhật bãi gốc theo PA1 cho ngày ' + serviceDate + '. Giữ nguyên trạm sạc và lịch sử chuyến.' : 'Đã áp dụng PA' + source.number + ' cho ngày ' + serviceDate + '.'); setData(await readPlans(serviceDate)); window.dispatchEvent(new Event('dispatch-tasks-refresh')); }
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Không áp dụng được PA.'); }
     finally { setBusy(false); }
   }
@@ -164,10 +165,15 @@ export function PlanManagement({ onManual }: { onManual?: () => void }) {
         <button type="button" disabled={busy || !chosen?.config_id || !serviceDate || Boolean(importPreview)} onClick={() => void calculateDistances('zero-distances')}>Kiểm tra km 0</button>
         <button type="button" disabled={busy || !chosen?.config_id || !serviceDate || Boolean(importPreview)} onClick={() => void act('preview')}>Đối chiếu trước khi áp dụng</button></>}
     </div>
+    {data?.canApply && data.plan && <div className={styles.actions}>
+      <button type="button" disabled={busy || !serviceDate || Boolean(importPreview)} onClick={() => void act('baseline-preview')}>Đối chiếu bãi gốc từ PA1 mới nhất</button>
+    </div>}
     {serviceDate && data?.canChooseFlow && <ChargeDispatchPanel key={serviceDate + ':' + (data?.plan?.version ?? 0)} serviceDate={serviceDate} disabled={busy} onChange={() => setPreview(null)} />}
     {chosen && chosen.missing_distance_rows > 0 && <p className={styles.notice}>PA{chosen.number}: {chosen.missing_distance_rows} đầu bến chưa có cự ly.</p>}
     {chosen?.effective_from && serviceDate && chosen.effective_from > serviceDate && <p className={styles.notice}>PA{chosen.number} có hiệu lực từ {chosen.effective_from}, sau ngày đang chọn.</p>}
     {preview && <div className={styles.preview}><h3>{preview.planName} · {serviceDate}</h3>
+      {preview.baseline && <p>Chỉ cập nhật bãi gốc cho xe chưa thực hiện chuyến; giữ nguyên trạm sạc đang dùng.</p>}
+      {(preview.retainedTasks?.length ?? 0) > 0 && <p>Giữ bãi và km của {preview.retainedTasks?.length} xe đã thực hiện chuyến: {preview.retainedTasks?.map(row => `${row.plate} (tuyến ${row.routeCode}, ${row.depot})`).join('; ')}.</p>}
       <p>{preview.newShift ? 'Tạo ca mới từ phương án này.' : preview.changes.length + ' đầu bến có thay đổi.'}</p>
       {preview.changes.map((change, index) => <p key={index}>Tuyến {change.routeCode} · {change.routeEnd}<br />{change.fromStation} → {change.toStation} · {change.vehicles} xe
         {change.fromDepot && change.toDepot && change.fromDepot !== change.toDepot && <small>Bãi đậu: {change.fromDepot} → {change.toDepot} · chỉ cập nhật xe chưa bắt đầu chuyến</small>}
@@ -180,11 +186,11 @@ export function PlanManagement({ onManual }: { onManual?: () => void }) {
       {(preview.missingPairs?.length ?? 0) > 0 && <div>
         <p role="alert">Còn {preview.missingPairs?.length} cặp điểm thiếu cự ly.</p>
         {preview.missingPairs?.map(pair => <p key={[pair.fromKind, pair.fromId, pair.toKind, pair.toId].join(':')}>{pair.fromName} → {pair.toName}</p>)}
-        <button type="button" disabled={busy} onClick={() => void calculateDistances()}>Tính km còn thiếu</button>
+        <button type="button" disabled={busy} onClick={() => void (preview.baseline ? act('baseline-distances') : calculateDistances())}>Tính km còn thiếu</button>
       </div>}
       <small>Cự ly tự tính: © openrouteservice by HeiGIT · Dữ liệu © OpenStreetMap contributors</small>
       <div className={styles.actions}><button disabled={busy} onClick={() => setPreview(null)}>Hủy</button>
-        <button disabled={busy || preview.canApply === false} onClick={() => void act('apply')}>{busy ? 'Đang áp dụng…' : 'Xác nhận áp dụng'}</button></div>
+        <button disabled={busy || preview.canApply === false} onClick={() => void act(preview.baseline ? 'baseline-apply' : 'apply')}>{busy ? 'Đang áp dụng…' : 'Xác nhận áp dụng'}</button></div>
     </div>}
   </section>;
 }
