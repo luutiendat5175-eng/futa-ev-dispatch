@@ -4,11 +4,12 @@ import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/au
 import { loadAttendanceReport } from '@/infrastructure/operating-plans/attendanceReport';
 import { loadTripReport } from '@/infrastructure/operating-plans/tripReport';
 import { appendTripSheets, displayTripTime, workbookResponse } from '@/infrastructure/operating-plans/tripWorkbook';
+import { canPerform } from '@/shared/permissions/permissionMatrix';
 
 export async function GET(request: Request) {
   try {
     const actor = await getCurrentUserContext();
-    if (actor.role === 'lai_xe') return NextResponse.json({ error: { message: 'Lái xe chỉ được xem dữ liệu cá nhân.' } }, { status: 403 });
+    if (!canPerform(actor.role, 'cham_cong_nhieu_ngay_export')) return NextResponse.json({ error: { message: 'Bạn không có quyền xuất chấm công.' } }, { status: 403 });
     const params = new URL(request.url).searchParams;
     const attendance = await loadAttendanceReport(actor, params);
     if (attendance.plan) params.set('serviceDate', attendance.plan.service_date);

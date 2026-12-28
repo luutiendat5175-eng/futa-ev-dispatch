@@ -16,6 +16,7 @@ function fn(file, name) {
   assert.ok(start >= 0, name); const end = text.indexOf('$$;', start); return text.slice(start, end + 3);
 }
 async function bootstrap() {
+  if (process.env.TEST_AUDIT_FIXES === '1') return require('./lib/audit-test-db.cjs').createAuditTestDb(pg);
   await pg.exec(`create role anon; create role authenticated; create role service_role; create schema auth;
     create table auth.users(id uuid primary key);
     create function auth.uid() returns uuid language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claim.sub',true),''),nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid $$;`);

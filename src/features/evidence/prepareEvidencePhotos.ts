@@ -1,8 +1,8 @@
 import { MAX_EVIDENCE_BYTES } from './photoLimits';
-export type EvidenceStamp = { personName: string; subject: string; latitude: number; longitude: number; accuracy: number | null };
+export type EvidenceStamp = { personName: string; subject: string; latitude: number | null; longitude: number | null; accuracy: number | null };
 function evidenceLines(stamp: EvidenceStamp) {
   const when = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'medium' }).format(new Date());
-  return [`${stamp.subject} · ${stamp.personName}`, when, `GPS: ${stamp.latitude.toFixed(6)}, ${stamp.longitude.toFixed(6)}`];
+  return [`${stamp.subject} · ${stamp.personName}`, when, ...(stamp.latitude !== null && stamp.longitude !== null ? [`GPS đầu ca: ${stamp.latitude.toFixed(6)}, ${stamp.longitude.toFixed(6)}`] : [])];
 }
 async function fallback(file: File, lines: string[]) {
   const url = URL.createObjectURL(file);
@@ -22,7 +22,7 @@ export async function prepareEvidencePhoto(file: File, stamp: EvidenceStamp): Pr
       const activeWorker = worker;
       blob = await new Promise<Blob>((resolve, reject) => {
         const timer = window.setTimeout(() => reject(new Error('Nén ảnh quá thời gian.')), 30_000);
-        activeWorker.onmessage = ({ data }) => { clearTimeout(timer); data.error ? reject(new Error(data.error)) : resolve(data.blob); };
+        activeWorker.onmessage = ({ data }) => { clearTimeout(timer); if (data.error) reject(new Error(data.error)); else resolve(data.blob); };
         activeWorker.onerror = () => { clearTimeout(timer); reject(new Error('Không thể khởi động bộ nén ảnh.')); };
         activeWorker.postMessage({ file, lines });
       });

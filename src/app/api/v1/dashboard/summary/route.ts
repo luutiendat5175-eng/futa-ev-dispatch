@@ -1,3 +1,4 @@
+import { operatingPlanQuery } from '@/infrastructure/operating-plans/currentPlan';
 import { NextResponse } from 'next/server';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
@@ -20,7 +21,7 @@ export async function GET() {
   try { actor = await getCurrentUserContext(); } catch (caught) { if (caught instanceof UnauthenticatedError) return NextResponse.json({ error: { message: 'Bạn cần đăng nhập.' } }, { status: 401 }); throw caught; }
   const db = createServiceRoleClient();
   const restricted = actor.role === 'lai_xe' || actor.role === 'dieu_phoi';
-  const plan = await db.from('daily_plans').select('id').order('service_date', { ascending: false }).limit(1).maybeSingle();
+  const plan = await operatingPlanQuery(db, 'id').maybeSingle();
   const failure = () => NextResponse.json({ error: { message: 'Không tải được số liệu tổng quan.' } }, { status: 500 });
   if (plan.error) return failure();
   if (!plan.data) return NextResponse.json({ stations: [] });

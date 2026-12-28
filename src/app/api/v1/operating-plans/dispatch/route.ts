@@ -1,3 +1,4 @@
+import { operatingPlanQuery } from '@/infrastructure/operating-plans/currentPlan';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
@@ -23,7 +24,7 @@ export async function GET(request: Request) {
     const db = createServiceRoleClient();
     let requestedDate = new URL(request.url).searchParams.get('serviceDate');
     if (!requestedDate) {
-      const latest = await db.from('daily_plans').select('service_date').neq('status', 'superseded').order('service_date', { ascending: false }).limit(1).maybeSingle();
+      const latest = await operatingPlanQuery(db, 'service_date').maybeSingle();
       if (latest.error) throw latest.error;
       if (!latest.data) return NextResponse.json({ serviceDate: null, vehicles: [], policy: { targetSoc: 100, maxAgeMinutes: 20 }, canSetPolicy: actor.role === 'admin' });
       requestedDate = latest.data.service_date;

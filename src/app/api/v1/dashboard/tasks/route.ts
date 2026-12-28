@@ -1,3 +1,4 @@
+import { operatingPlanQuery } from '@/infrastructure/operating-plans/currentPlan';
 import { NextResponse } from 'next/server';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
@@ -28,9 +29,14 @@ export async function GET(request: Request) {
   }
   const db = createServiceRoleClient();
   const restricted = ['lai_xe', 'dieu_phoi'].includes(actor.role);
-  const planResult = await db.from('daily_plans').select('id,service_date,source_name').order('service_date', { ascending: false }).limit(1).maybeSingle();
+  const planResult = await operatingPlanQuery(db, 'id,service_date,source_name').maybeSingle();
   if (planResult.error) return NextResponse.json({ error: { code: 'PLAN_QUERY_FAILED', message: planResult.error.message } }, { status: 500 });
-  if (!planResult.data) return NextResponse.json({ tasks: [], plan: null, scope: { mode: 'all', stationIds: [] } });
+  if (!planResult.data) {
+    const carried = actor.role === 'lai_xe' ? await db.from('dispatch_tasks').select(TASK_SELECT)
+      .eq('assigned_profile_id', actor.userId).eq('task_type', 'di_chuyen').in('status', ['nhan_xe_dau_ben', 'nhan_tram_sac']).order('id') : { data: [], error: null };
+    if (carried.error) return NextResponse.json({ error: { message: 'Chưa kiểm tra được chuyến đang đi.' } }, { status: 503 });
+    return NextResponse.json({ tasks: (carried.data ?? []).map((task: any) => ({ ...task, previous_shift_date: task.daily_plans?.service_date, movement_mode: 'di_doi' })), plan: null, scope: { mode: restricted ? 'station' : 'all', stationIds: [] }, notice: 'Chưa có Bảng tài cho ca hiện tại.' });
+  }
 
   let stationIds: string[] = [];
   try { if (restricted) stationIds = await assignedStationIds(db, actor.userId, planResult.data.id); }

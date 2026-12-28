@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import { readWorkbookForImport } from '@/shared/spreadsheets/readWorkbook';
 import {
   routeSheetRowSchema,
   SHARED_FIELDS,
@@ -37,7 +38,7 @@ interface RawRowWithMeta {
  * => không trả về dòng insert nào, để tầng gọi không insert phần nào cả.
  */
 export function parseRoutesSheet(buffer: Buffer): ParseRoutesSheetResult {
-  const workbook = XLSX.read(buffer, { type: 'buffer' });
+  const workbook = readWorkbookForImport(buffer);
   const worksheet = workbook.Sheets[workbook.SheetNames[0]];
   const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
     defval: undefined,

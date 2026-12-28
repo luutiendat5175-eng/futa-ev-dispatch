@@ -23,9 +23,9 @@ export async function POST(request: Request, context: { params: Promise<{ taskId
     if (actor.role !== 'lai_xe') return NextResponse.json({ error: { message: 'Chỉ lái xe được gửi ảnh.' } }, { status: 403 });
     const form = await request.formData(), photo = form.get('photo'), status = form.get('expectedStatus'), key = form.get('photoKey'), operationId = form.get('operationId');
     if (typeof operationId !== 'string' || !/^[a-f0-9-]{36}$/i.test(operationId)) return NextResponse.json({ error: { code: 'RELOAD_REQUIRED', message: 'Hãy tải lại trang và mở bước chuẩn bị của xe trước khi gửi ảnh.' } }, { status: 409 });
-    const lat = Number(form.get('latitude')), lng = Number(form.get('longitude')), accuracy = Number(form.get('accuracy'));
-    if (!(photo instanceof File) || !photo.size || photo.size > 200000 || !['image/jpeg', 'image/webp'].includes(photo.type) || typeof status !== 'string' || typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key) || !form.has('latitude') || !form.has('longitude') || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180)
-      return NextResponse.json({ error: { code: 'INVALID_PHOTO', message: 'Ảnh chưa được chuẩn bị đúng định dạng hoặc thiếu vị trí hợp lệ.' } }, { status: 400 });
+    const lat = form.has('latitude') ? Number(form.get('latitude')) : null, lng = form.has('longitude') ? Number(form.get('longitude')) : null, accuracy = form.has('accuracy') ? Number(form.get('accuracy')) : null;
+    if (!(photo instanceof File) || !photo.size || photo.size > 200000 || !['image/jpeg', 'image/webp'].includes(photo.type) || typeof status !== 'string' || typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key) || (lat === null) !== (lng === null) || (lat !== null && (!Number.isFinite(lat) || Math.abs(lat) > 90)) || (lng !== null && (!Number.isFinite(lng) || Math.abs(lng) > 180)))
+      return NextResponse.json({ error: { code: 'INVALID_PHOTO', message: 'Ảnh chưa được chuẩn bị đúng định dạng.' } }, { status: 400 });
     const { taskId } = await context.params;
     const reserved = await db.rpc('reserve_operation_photo', { p_actor_id: actor.userId, p_task_id: taskId, p_operation_id: operationId, p_expected_status: status, p_photo_key: key, p_latitude: lat, p_longitude: lng, p_accuracy_m: Number.isFinite(accuracy) ? accuracy : null });
     if (reserved.error) { const detail = earlyProofError(reserved.error.message, reserved.error.code); return NextResponse.json({ error: detail }, { status: detail.status }); }

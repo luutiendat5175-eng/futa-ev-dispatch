@@ -1,3 +1,4 @@
+import { operatingPlanQuery } from '@/infrastructure/operating-plans/currentPlan';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
@@ -16,8 +17,8 @@ export async function GET(request: Request) {
     const scenarios = await readScenarioLibrary(db);
     const date = new URL(request.url).searchParams.get('serviceDate');
     if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return NextResponse.json({ error: { message: 'Ngày vận doanh không hợp lệ.' } }, { status: 400 });
-    let query = db.from('daily_plans').select('id,service_date,operating_config_id,version').order('service_date', { ascending: false }).limit(1);
-    if (date) query = query.eq('service_date', date);
+    const query = operatingPlanQuery(db, 'id,service_date,operating_config_id,version', date ?? undefined);
+
     const { data: plan, error } = await query.maybeSingle();
     if (error) throw error;
     const current = plan?.operating_config_id ? await db.from('overnight_plan_configs')

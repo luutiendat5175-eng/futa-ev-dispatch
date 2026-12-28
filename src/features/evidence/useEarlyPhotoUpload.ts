@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { authFetch } from '@/infrastructure/auth/authFetch';
 import { confirmationId, forgetReceipt, photoKey, readReceipt, writeReceipt } from './earlyPhotoStorage';
-type Prepared = { prepared: File[]; position: GeolocationPosition };
+type Prepared = { prepared: File[]; position: GeolocationPosition | null };
 // Shared concurrency limit across all cards in this browser, not two per card.
 let active = 0;
 const waiting: (() => void)[] = [];
@@ -34,7 +34,7 @@ export function useEarlyPhotoUpload(scope: string, taskId: string, status: strin
           return limited(async () => {
             if (!selection.current.includes(file) || contextKey.current !== scope) throw new Error('Bước chuẩn bị hoặc ảnh đã thay đổi.');
             const body = new FormData(); body.set('photo', prepared[index], prepared[index].name); body.set('photoKey', key); body.set('expectedStatus', status); body.set('operationId', operationId);
-            body.set('latitude', String(position.coords.latitude)); body.set('longitude', String(position.coords.longitude)); body.set('accuracy', String(position.coords.accuracy));
+            if (position) { body.set('latitude', String(position.coords.latitude)); body.set('longitude', String(position.coords.longitude)); body.set('accuracy', String(position.coords.accuracy)); }
             // A lease held by an interrupted request is polled, not replaced.
             let pollId: string | undefined;
             for (let attempt = 0; attempt < 50; attempt++) {

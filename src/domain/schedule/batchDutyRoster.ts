@@ -24,7 +24,7 @@ const fileSchema = z.object({
   date: serviceDateSchema,
   rowsRead: z.number().int().positive(),
   terminals: z.array(z.string().min(1).max(300)).min(1).max(2),
-  trips: z.array(tripSchema).min(1),
+  trips: z.array(tripSchema).min(1).max(5000),
 });
 
 export const batchDutyRosterSchema = z.object({

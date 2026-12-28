@@ -1,3 +1,4 @@
+import { operatingPlanQuery } from './currentPlan';
 import 'server-only';
 import type { CurrentUserContext } from '@/infrastructure/auth/getCurrentUserContext';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
@@ -23,9 +24,9 @@ type Person = {
 
 export async function loadTripReport(actor: CurrentUserContext, params: URLSearchParams) {
   const db = createServiceRoleClient();
-  const serviceDate = actor.role === 'lai_xe' ? currentOperatingDate() : params.get('serviceDate');
-  let planQuery = db.from('daily_plans').select('id,service_date,source_name').order('service_date', { ascending: false }).limit(1);
-  if (serviceDate) planQuery = planQuery.eq('service_date', serviceDate);
+  const serviceDate = actor.role === 'lai_xe' ? currentOperatingDate() : params.get('serviceDate') ?? currentOperatingDate();
+  const planQuery = operatingPlanQuery(db, 'id,service_date,source_name', serviceDate);
+
   const { data: plan, error: planError } = await planQuery.maybeSingle();
   if (planError) throw planError;
   const empty = { total: 0, completed: 0, onTime: 0, outboundCompleted: 0, returnCompleted: 0, transferCompleted: 0, totalKm: 0, missingDistance: 0 };

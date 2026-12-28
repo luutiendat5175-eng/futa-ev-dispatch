@@ -30,11 +30,11 @@ export function useDispatchTasksRealtime() {
       if (!full && body.partial && body.plan?.id !== plan.current) { pendingFull.current = true; return; }
       if (full || !body.partial || body.plan?.id !== plan.current) {
         const changedPlan = body.plan?.id !== plan.current;
-        updateRows(old => changedPlan ? incoming : incoming.map(row => {
-          const previous = old.find(item => item.id === row.id);
+        updateRows(old => { const indexed = new Map(old.map(item => [item.id, item])); return changedPlan ? incoming : incoming.map(row => {
+          const previous = indexed.get(row.id);
           return previous && Date.parse(previous.updated_at ?? '') > Date.parse(row.updated_at ?? '')
             ? { ...previous, receiving_control: row.receiving_control } : row;
-        }));
+        }); });
         plan.current = body.plan?.id ?? null; setNotice(body.notice ?? null);
       } else updateRows(old => {
         let next = old.filter(row => !ids.includes(row.id) || incoming.some(item => item.id === row.id));
@@ -72,6 +72,7 @@ export function useDispatchTasksRealtime() {
       if (!id) { pendingFull.current = true; schedule(); return; }
       if (payload.eventType === 'DELETE') { updateRows(old => old.filter(row => row.id !== id)); return; }
       const old = rows.current.find(row => row.id === id);
+      if (!old || old.status !== record.status || old.to_station_id !== record.to_station_id || old.assigned_profile_id !== record.assigned_profile_id) window.dispatchEvent(new Event('dispatch-map-dirty'));
       if (old && old.vehicle_id === record.vehicle_id && old.from_depot_id === record.from_depot_id && old.to_station_id === record.to_station_id && old.assigned_profile_id === record.assigned_profile_id && old.daily_plan_id === record.daily_plan_id) batchPatch(record);
       else { pendingIds.current.add(id); schedule(); }
     }).on('postgres_changes', { event: '*', schema: 'public', table: 'daily_plans' }, () => { pendingFull.current = true; schedule(); })

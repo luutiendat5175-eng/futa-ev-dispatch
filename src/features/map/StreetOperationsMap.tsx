@@ -1,4 +1,5 @@
 "use client";
+import { escapeHtml } from '@/shared/html/escapeHtml';
 
 import { useEffect, useRef, useState } from "react";
 import type { YardLocation } from "@/components/yard-map/YardMapCanvas";
@@ -16,17 +17,12 @@ type LeafletApi = {
 };
 declare global { interface Window { L?: LeafletApi } }
 
-function addPreconnect(href: string) {
-  if (document.head.querySelector(`link[data-map-preconnect="${href}"]`)) return;
-  const link = document.createElement('link');
-  link.rel = 'preconnect'; link.href = href; link.crossOrigin = 'anonymous'; link.dataset.mapPreconnect = href;
-  document.head.append(link);
-}
-const loadLeaflet = () => new Promise<void>((resolve, reject) => {
+let leafletLoading: Promise<void> | undefined;
+const loadLeaflet = () => leafletLoading ??= new Promise<void>((resolve, reject) => {
   if (window.L) return resolve();
-  addPreconnect('https://unpkg.com'); addPreconnect('https://tile.openstreetmap.org');
-  const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"; document.head.append(css);
-  const script = document.createElement("script"); script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"; script.onload = () => resolve(); script.onerror = () => reject(new Error("Leaflet load failed")); document.head.append(script);
+  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = '/vendor/leaflet/leaflet.css'; document.head.append(css);
+  const script = document.createElement('script'); script.src = '/vendor/leaflet/leaflet.js';
+  script.onload = () => resolve(); script.onerror = () => { leafletLoading = undefined; script.remove(); css.remove(); reject(new Error('Leaflet load failed')); }; document.head.append(script);
 });
 const clock = (value: string) => new Intl.DateTimeFormat("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
 
@@ -71,11 +67,11 @@ export function StreetOperationsMap({ depots, stations, staffLocations }: { depo
     const L = window.L; if (!ready || !L || !layers.current) return;
     layers.current.clearLayers();
     const all = [...depots, ...stations]; const ids = new Map(all.map((item) => [item.id, item]));
-    const detail = (rows: Staff[]) => rows.slice().sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)).map((item) => `${item.vehiclePlate} · ${item.employeeName} · <span style="color:${item.isLate ? "#dc2626" : "#111827"};font-weight:${item.isLate ? "700" : "400"}">${clock(item.occurredAt)}</span>`).join("<br/>") || "Không có nhân viên";
+    const detail = (rows: Staff[]) => rows.slice().sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)).map((item) => `${escapeHtml(item.vehiclePlate)} · ${escapeHtml(item.employeeName)} · <span style="color:${item.isLate ? "#dc2626" : "#111827"};font-weight:${item.isLate ? "700" : "400"}">${clock(item.occurredAt)}</span>`).join("<br/>") || "Không có nhân viên";
     for (const item of all) {
       const isStation = stations.some((station) => station.id === item.id);
       const rows = staffLocations.filter((staff) => isStation ? staff.kind === "station" && staff.stationId === item.id : staff.kind === "depot" && staff.depotId === item.id);
-      L.circleMarker([item.x, item.y], { radius: 10, color: isStation ? "#c2410c" : "#0f766e", fillOpacity: 0.9 }).addTo(layers.current).bindPopup(`<b>${item.name}</b><br/>${detail(rows)}`);
+      L.circleMarker([item.x, item.y], { radius: 10, color: isStation ? "#c2410c" : "#0f766e", fillOpacity: 0.9 }).addTo(layers.current).bindPopup(`<b>${escapeHtml(item.name)}</b><br/>${detail(rows)}`);
     }
     const routes = new Map<string, Staff[]>();
     for (const staff of staffLocations.filter((item) => item.kind === "outbound" || item.kind === "inbound")) {
@@ -85,7 +81,7 @@ export function StreetOperationsMap({ depots, stations, staffLocations }: { depo
     for (const [key, routeStaff] of routes) {
       const [kind, depotId, stationId] = key.split(":"); const depot = ids.get(depotId); const station = ids.get(stationId); if (!depot || !station) continue;
       const outbound = kind === "outbound"; const points = parallelPath(depot, station, outbound ? 1 : -1, outbound); const title = outbound ? `Chiều đi: ${depot.name} → ${station.name}` : `Chiều về: ${station.name} → ${depot.name}`;
-      L.polyline(points, { color: outbound ? "#16a34a" : "#dc2626", weight: 6, dashArray: outbound ? "" : "12 9", opacity: 0.9 }).addTo(layers.current).bindPopup(`<b>${title}</b><br/>${detail(routeStaff)}`);
+      L.polyline(points, { color: outbound ? "#16a34a" : "#dc2626", weight: 6, dashArray: outbound ? "" : "12 9", opacity: 0.9 }).addTo(layers.current).bindPopup(`<b>${escapeHtml(title)}</b><br/>${detail(routeStaff)}`);
     }
   }, [depots, stations, staffLocations, ready]);
 

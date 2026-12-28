@@ -1,3 +1,4 @@
+import { operatingPlanQuery } from '@/infrastructure/operating-plans/currentPlan';
 import { NextRequest, NextResponse } from 'next/server';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
@@ -10,8 +11,7 @@ export async function POST(request: NextRequest) {
     if (body.confirmation !== 'XOA-TOAN-BO-TASK') return NextResponse.json({ error: { message: 'Xác nhận chưa đúng. Nhập chính xác: XOA-TOAN-BO-TASK' } }, { status: 400 });
     const db = createServiceRoleClient();
     const date = typeof body.serviceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.serviceDate) ? body.serviceDate : null;
-    let query = db.from('daily_plans').select('id,service_date').order('service_date', { ascending: false }).limit(1);
-    if (date) query = db.from('daily_plans').select('id,service_date').eq('service_date', date).limit(1);
+    const query = operatingPlanQuery(db, 'id,service_date', date ?? undefined);
     const { data: plan, error: planError } = await query.maybeSingle();
     if (planError) throw planError;
     if (!plan) return NextResponse.json({ error: { message: 'Không tìm thấy kế hoạch ngày cần xoá.' } }, { status: 404 });

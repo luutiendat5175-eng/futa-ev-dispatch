@@ -1,0 +1,36 @@
+const assert=require('node:assert/strict'),{loadTs}=require('./lib/load-ts.cjs');
+const {currentOperatingDate}=loadTs('src/domain/operating-plans/routing.ts');
+const actor={userId:'coordinator',role:'dieu_phoi',fullName:'Test'},date=currentOperatingDate();
+let inserts=0;
+const tables={daily_plans:[{id:'plan',service_date:date,status:'draft'},{id:'future',service_date:'2099-01-01',status:'draft'}],vehicles:[{id:'vehicle',is_active:true}],dispatch_tasks:[{id:'task',daily_plan_id:'plan',to_station_id:'station-B',assigned_profile_id:null,status:'chua_sac'}]};
+function database(records){return {from(table){let rows=records[table]??[];const q={select:()=>q,eq(k,v){rows=rows.filter(r=>r[k]===v);return q},order:()=>q,limit(n){rows=rows.slice(0,n);return q},range(a,b){rows=rows.slice(a,b+1);return q},neq(k,v){rows=rows.filter(r=>r[k]!==v);return q},in(k,v){rows=rows.filter(r=>v.includes(r[k]));return q},insert(value){inserts++;rows=[value];return q},maybeSingle:async()=>({data:rows[0]??null,error:null}),single:async()=>({data:rows[0]??null,error:null}),then(a,b){return Promise.resolve({data:rows,error:null}).then(a,b)}};return q}}}
+let db=database(tables);
+const overrides={'@/infrastructure/supabase/server':{createServiceRoleClient:()=>db},'@/infrastructure/auth/getCurrentUserContext':{getCurrentUserContext:async()=>actor,UnauthenticatedError:class extends Error{}},'@/infrastructure/operating-plans/stationAccess':{assignedStationIds:async()=>['station-A']}};
+(async()=>{
+ const plan=loadTs('src/infrastructure/operating-plans/currentPlan.ts',overrides);
+ assert.equal((await plan.operatingPlanQuery(db,'id').maybeSingle()).data.id,'plan','Future import does not activate');
+ assert.equal(currentOperatingDate(new Date('2026-12-28T00:59:59Z')),'2026-12-27');
+ assert.equal(currentOperatingDate(new Date('2026-12-28T01:00:00Z')),'2026-12-28');
+ assert.equal(currentOperatingDate(new Date('2026-12-28T13:00:00Z')),'2026-12-28');
+ const create=loadTs('src/app/api/v1/tasks/route.ts',overrides);
+ const response=await create.POST(new Request('http://local/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({vehicleId:'vehicle',loaiTask:'di_chuyen',toLocationId:'station-B'})}));
+ assert.equal(response.status,403);assert.equal(inserts,0);
+ const state=loadTs('src/app/api/v1/tasks/[taskId]/state/route.ts',overrides);
+ assert.equal((await state.GET(new Request('http://local'),{params:Promise.resolve({taskId:'task'})})).status,404);
+ actor.userId='owner'; tables.dispatch_tasks[0].assigned_profile_id='owner';
+ assert.equal((await state.GET(new Request('http://local'),{params:Promise.resolve({taskId:'task'})})).status,200,'Current owner can finish a carried trip');
+ const vehicleRows=Array.from({length:1505},(_,n)=>({id:String(n),is_active:true,license_plate:'TEST'+n}));
+ db=database({vehicles:vehicleRows});
+ const vehicles=loadTs('src/app/api/v1/vehicles/route.ts',overrides);
+ assert.equal((await(await vehicles.GET()).json()).vehicles.length,1505);
+ actor.role='admin';
+ const endpoint={route_code:'48',route_name:'Route',route_end_name:'End',charging_station_id:'station-A',overnight_depot_id:'new-depot',depots:{name:'New depot'},charging_stations:{name:'Station'}};
+ const schedule={id:'schedule',vehicle_id:'vehicle',earliest_departure_at:'2026-12-28T22:00:00Z',lct_at:'2026-12-28T20:00:00Z',roster_sequence:1,plan_route_end_id:'end',plan_route_ends:endpoint,vehicles:{license_plate:'TEST'}};
+ const task={id:'task',daily_plan_id:'plan',daily_vehicle_schedule_id:'schedule',task_type:'di_chuyen',status:'nhan_xe_dau_ben',updated_at:'2026-12-28T13:00:00Z',to_station_id:'station-A',from_depot_id:'old-depot',depots:{name:'Original depot'},routing:{},charging_stations:{name:'Station'}};
+ db=database({...tables,daily_vehicle_schedules:[{...schedule,daily_plan_id:'plan'}],dispatch_tasks:[task]});
+ const roster=loadTs('src/app/api/v1/dashboard/roster/route.ts',{...overrides,'@/infrastructure/vehicle-signals/receivingControls':{loadReceivingControls:async()=>new Map()},'@/infrastructure/vehicle-signals/data':{signalSchemaMissing:()=>false,loadVehicleSignals:async()=>({handoverFeedActive:false,signalFor:()=>null}),readSignalPages:async factory=>(await factory(0,999)).data}});
+ const body=await(await roster.GET()).json();
+ const row=body.routes[0].ends[0].rows[0]; assert.equal(row.depotId,'old-depot'); assert.equal(row.depotName,'Original depot');
+ const {escapeHtml}=loadTs('src/shared/html/escapeHtml.ts'); assert.equal(escapeHtml('<img src=x onerror="alert(1)">'), '&lt;img src=x onerror=&quot;alert(1)&quot;&gt;');
+ console.log('PASS APIs: operational date at 08:00; future import ignored; station write/read denied; carried owner allowed; 1505 vehicles; retained actual depot; popup text escaped');
+})().catch(e=>{console.error(e);process.exitCode=1});

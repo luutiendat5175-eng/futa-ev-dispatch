@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { parseDutyRosterSheet } from '@/domain/schedule/parseDutyRosterSheet';
-import { createServiceRoleClient } from '@/infrastructure/supabase/server';
+import { createClient, createServiceRoleClient, createUserAccessTokenClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 import { canPerform } from '@/shared/permissions/permissionMatrix';
 
@@ -34,6 +34,7 @@ export async function POST(request: NextRequest) {
     const form = await request.formData();
     const file = form.get('file');
     if (!(file instanceof File)) return NextResponse.json({ error: { message: 'Chọn file bảng tài trước khi import.' } }, { status: 400 });
+    if (file.size > 10_000_000) return NextResponse.json({ error: { message: 'Bảng tài tối đa 10 MB.' } }, { status: 400 });
 
     const parsed = parseDutyRosterSheet(Buffer.from(await file.arrayBuffer()), file.name);
     if (parsed.errors.length || !parsed.header) return NextResponse.json({ error: { message: parsed.errors.join(' ') || 'Không đọc được bảng tài.' } }, { status: 400 });
@@ -147,7 +148,9 @@ export async function POST(request: NextRequest) {
         lct_at: new Date(departure.getTime() - ((chargeMinutes.get(vehicle.vehicle_type_code!) ?? 0) + end.mobilization_minutes + end.buffer_minutes) * 60_000).toISOString(),
         roster_sequence: index + 1, source_trip_count: 1,
       })));
-    const { data: generated, error: replaceError } = await db.rpc('replace_route_roster', { p_daily_plan_id: plan.id, p_route_code: parsed.header.mst, p_schedules: schedules });
+    const bearer = request.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
+    const writer = bearer ? createUserAccessTokenClient(bearer) : await createClient();
+    const { data: generated, error: replaceError } = await writer.rpc('replace_route_roster', { p_daily_plan_id: plan.id, p_route_code: parsed.header.mst, p_schedules: schedules });
     if (replaceError) {
       const known: Record<string, string> = {
         ROUTE_HAS_CLAIMED_TASKS: `Tuyến ${parsed.header.mst} đã có task được nhận; không thể ghi đè để bảo toàn lịch sử.`,

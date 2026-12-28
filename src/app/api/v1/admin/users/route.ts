@@ -1,3 +1,4 @@
+import { readWorkbookForImport } from '@/shared/spreadsheets/readWorkbook';
 import { NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
@@ -140,7 +141,7 @@ export async function PATCH(request: Request) {
   try {
     const actor = await adminOnly(); const db = createServiceRoleClient(); const form = await request.formData(); const file = form.get('file');
     if (!(file instanceof File)) throw new Error('Hãy chọn file CSV hoặc Excel.');
-    const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' }); const first = workbook.Sheets[workbook.SheetNames[0]];
+    const workbook = readWorkbookForImport(new Uint8Array(await file.arrayBuffer()), file.name); const first = workbook.Sheets[workbook.SheetNames[0]];
     const parsed = XLSX.utils.sheet_to_json<Record<string, unknown>>(first, { defval: '' }); const inspected = await inspectImport(db, parsed);
     const updates = inspected.rows.filter(row => row.profileId && row.changes.length); const creates = inspected.rows.filter(row => !row.profileId);
     if (form.get('confirm') !== 'true') return NextResponse.json({ preview: true, creates: creates.length, unchanged: inspected.rows.filter(row => row.profileId && !row.changes.length).length, updates: updates.map(row => ({ row: row.row, employeeCode: row.employeeCode, changes: row.changes })), errors: inspected.errors });

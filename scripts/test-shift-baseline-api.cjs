@@ -1,5 +1,5 @@
 const fs=require('node:fs'),path=require('node:path'),Module=require('node:module'),ts=require('typescript'),assert=require('node:assert/strict');
-function load(file,overrides){const name=path.resolve(file),m=new Module(name,module);m.filename=name;m.paths=Module._nodeModulePaths(path.dirname(name));m.require=id=>overrides[id]??(id.startsWith('@/')?load('src/'+id.slice(2)+'.ts',overrides):require(id));m._compile(ts.transpileModule(fs.readFileSync(name,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,name);return m.exports;}
+function load(file,overrides){const name=path.resolve(file),m=new Module(name,module);m.filename=name;m.paths=Module._nodeModulePaths(path.dirname(name));m.require=id=>id==='server-only'?{}:overrides[id]??(id.startsWith('@/')?load('src/'+id.slice(2)+'.ts',overrides):require(id));m._compile(ts.transpileModule(fs.readFileSync(name,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,name);return m.exports;}
 (async()=>{
  let role='admin',calls=[],distanceCalls=0;
  const family='00000000-0000-4000-8000-000000000001',config='00000000-0000-4000-8000-000000000002';

@@ -1,26 +1,26 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { prepareEvidencePhoto } from './prepareEvidencePhotos';
-type Prepared = { prepared: File[]; position: GeolocationPosition };
-/** Start GPS/compression as soon as photos are selected, reuse on confirmation. */
-export function useEvidencePreparation(files: File[], personName: string, subject: string, autoPrepare = true) {
+type Prepared = { prepared: File[]; position: GeolocationPosition | null };
+/** Compress on selection. Only attendance check-in requests GPS. */
+export function useEvidencePreparation(files: File[], personName: string, subject: string, autoPrepare = true, requireGps = false) {
   const job = useRef<{ files: File[]; key: string; value: Promise<Prepared> } | null>(null);
   const photoCache = useRef(new WeakMap<File, { key: string; value: Promise<File> }>());
   const gps = useRef<Promise<GeolocationPosition> | null>(null);
   const [notice, setNotice] = useState('');
   const getPrepared = useCallback(() => {
-    const key = `${personName}:${subject}`;
+    const key = `${personName}:${subject}:${requireGps}`;
     if (job.current?.files === files && job.current.key === key) return job.current.value;
     const value = (async () => {
       if (!files.length) throw new Error('Chọn ít nhất một ảnh.');
-      if (!navigator.geolocation) throw new Error('Thiết bị không hỗ trợ GPS.');
-      if (!gps.current) {
+      if (requireGps && !navigator.geolocation) throw new Error('Thiết bị không hỗ trợ GPS.');
+      if (requireGps && !gps.current) {
         const request = new Promise<GeolocationPosition>((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, () => reject(new Error('Cần cấp quyền vị trí để ghi nhận ảnh.')), { enableHighAccuracy: true, timeout: 10_000, maximumAge: 30_000 }));
         gps.current = request;
         void request.catch(() => { if (gps.current === request) gps.current = null; });
       }
-      const position = await gps.current;
-      const stamp = { personName, subject, latitude: position.coords.latitude, longitude: position.coords.longitude, accuracy: position.coords.accuracy };
+      const position = requireGps ? await gps.current : null;
+      const stamp = { personName, subject, latitude: position?.coords.latitude ?? null, longitude: position?.coords.longitude ?? null, accuracy: position?.coords.accuracy ?? null };
       const prepared: File[] = [];
       for (let i = 0; i < files.length; i += 2) {
         prepared.push(...await Promise.all(files.slice(i, i + 2).map(file => {
@@ -38,7 +38,7 @@ export function useEvidencePreparation(files: File[], personName: string, subjec
     // Failed preparation can be retried without selecting the photos again.
     void value.catch(() => { if (job.current?.value === value) job.current = null; });
     return value;
-  }, [files, personName, subject]);
+  }, [files, personName, subject, requireGps]);
   useEffect(() => {
     let current = true;
     if (!files.length) { setNotice(''); job.current = null; gps.current = null; photoCache.current = new WeakMap(); return; }

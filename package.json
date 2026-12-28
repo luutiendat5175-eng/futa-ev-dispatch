@@ -8,6 +8,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test:audit": "node scripts/test-audit-database.cjs && node scripts/test-audit-apis.cjs && node scripts/test-auth-read-cache.cjs && node scripts/test-operating-plan-workbooks.cjs && node scripts/test-numbered-scenario-import.cjs",
+    "test:audit:load": "node scripts/run-audit-load.cjs",
     "delete-oldest-photos": "node --env-file=.env.local scripts/delete-oldest-photos.mjs"
   },
   "dependencies": {
@@ -15,18 +17,20 @@
     "@supabase/supabase-js": "^2.49.4",
     "cookie": "^1.0.2",
     "jsqr": "^1.4.0",
-    "next": "16.2.12",
+    "leaflet": "^1.9.4",
+    "next": "^16.5.3",
     "react": "19.2.4",
     "react-dom": "19.2.4",
-    "xlsx": "^0.18.5",
-    "zod": "^3.24.2"
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.2.12",
+    "eslint-config-next": "^16.5.3",
     "playwright": "1.62.1",
     "typescript": "^5"
   }

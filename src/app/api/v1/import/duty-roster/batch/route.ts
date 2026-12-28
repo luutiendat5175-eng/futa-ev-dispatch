@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { defaultConfigForDate } from '@/infrastructure/operating-plans/scenarioData';
-import { batchDutyRosterSchema, MAX_ROSTER_FILES, prepareDutyRosterFile, type BatchDutyRosterFile } from '@/domain/schedule/batchDutyRoster';
+import { batchDutyRosterSchema, MAX_ROSTER_FILES, MAX_ROSTER_PAYLOAD_BYTES, prepareDutyRosterFile, type BatchDutyRosterFile } from '@/domain/schedule/batchDutyRoster';
 import { parseDutyRosterSheet } from '@/domain/schedule/parseDutyRosterSheet';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 import { createClient, createServiceRoleClient, createUserAccessTokenClient } from '@/infrastructure/supabase/server';
@@ -17,12 +17,18 @@ const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u0
 const fail = (message: string, status = 422, details: string[] = []) => NextResponse.json({ error: { message, details } }, { status });
 
 async function readUpload(request: Request) {
-  if (request.headers.get('content-type')?.includes('application/json')) return request.json();
+  if (request.headers.get('content-type')?.includes('application/json')) {
+    if (Number(request.headers.get('content-length')) > MAX_ROSTER_PAYLOAD_BYTES) throw new Error('Dữ liệu import quá lớn. Hãy giảm số file trong lượt này.');
+    const text = await request.text();
+    if (Buffer.byteLength(text, 'utf8') > MAX_ROSTER_PAYLOAD_BYTES) throw new Error('Dữ liệu import quá lớn. Hãy giảm số file trong lượt này.');
+    return JSON.parse(text);
+  }
   const form = await request.formData();
   const uploads = form.getAll('files').filter((item): item is File => item instanceof File && item.size > 0);
   if (!uploads.length || uploads.length > MAX_ROSTER_FILES) return null;
   const files: BatchDutyRosterFile[] = [];
   for (const file of uploads) {
+    if (file.size > 10_000_000) throw new Error('Mỗi bảng tài tối đa 10 MB.');
     const parsed = parseDutyRosterSheet(new Uint8Array(await file.arrayBuffer()), file.name);
     files.push(prepareDutyRosterFile(file.name, parsed));
   }

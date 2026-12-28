@@ -1,28 +1,67 @@
+import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 import { loadAttendanceReport } from '@/infrastructure/operating-plans/attendanceReport';
+import { operatingPlanQuery } from '@/infrastructure/operating-plans/currentPlan';
+import { canPerform } from '@/shared/permissions/permissionMatrix';
 
-const maxBytes = 200_000; const types = new Set(['image/jpeg', 'image/webp']);
-const asNumber = (value: FormDataEntryValue | null) => typeof value === 'string' && Number.isFinite(Number(value)) ? Number(value) : null;
-const pathPart = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'khong-xac-dinh';
-const vietnamDate = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const coordinate = (value: FormDataEntryValue | null) => typeof value === 'string' && value.trim() && Number.isFinite(Number(value)) ? Number(value) : null;
 
 export async function GET(request: Request) {
-  try { const actor = await getCurrentUserContext(); return NextResponse.json(await loadAttendanceReport(actor, new URL(request.url).searchParams)); }
-  catch (caught) { return NextResponse.json({ error: { message: caught instanceof UnauthenticatedError ? 'Đăng nhập lại.' : caught instanceof Error ? caught.message : 'Không tải được chấm công.' } }, { status: 400 }); }
+  try {
+    const actor = await getCurrentUserContext();
+    if (!canPerform(actor.role, 'cham_cong_hom_nay')) return NextResponse.json({ error: { message: 'Bạn không có quyền xem chấm công.' } }, { status: 403 });
+    return NextResponse.json(await loadAttendanceReport(actor, new URL(request.url).searchParams));
+  } catch (error) { return failure(error); }
 }
 
 export async function POST(request: Request) {
   try {
-    const actor = await getCurrentUserContext(); const form = await request.formData(); const action = form.get('action'); const photos = form.getAll('photos').filter((item): item is File => item instanceof File && item.size > 0); const latitude = asNumber(form.get('latitude')); const longitude = asNumber(form.get('longitude'));
-    if (action !== 'in' && action !== 'out') throw new Error('Thao tác không hợp lệ.'); if (!photos.length || photos.length > 5) throw new Error('Chấm công cần từ 1 đến 5 ảnh.'); if (photos.some((photo) => photo.size > maxBytes || !types.has(photo.type))) throw new Error('Mỗi ảnh sau nén phải là JPG hoặc WebP và không quá 200 KB. Hãy tải lại trang.'); if (latitude === null || longitude === null) throw new Error('Hãy cấp quyền GPS trước khi chấm công.');
-    const db = createServiceRoleClient(); const { data: profile, error: profileError } = await db.from('profiles').select('employee_code,full_name').eq('id', actor.userId).single(); if (profileError || !profile) throw profileError ?? new Error('Không tìm thấy thông tin nhân viên.'); const { data: plan } = await db.from('daily_plans').select('id').order('service_date', { ascending: false }).limit(1).maybeSingle(); let session: any;
-    if (action === 'in') { const result = await db.from('work_sessions').insert({ profile_id: actor.userId, daily_plan_id: plan?.id ?? null, check_in_latitude: latitude, check_in_longitude: longitude }).select().single(); if (result.error) throw result.error; session = result.data; }
-    else { const result = await db.from('work_sessions').update({ checked_out_at: new Date().toISOString(), check_out_latitude: latitude, check_out_longitude: longitude }).eq('profile_id', actor.userId).is('checked_out_at', null).select().maybeSingle(); if (result.error) throw result.error; if (!result.data) throw new Error('Không có phiên làm việc đang mở.'); session = result.data; }
-    const person = pathPart(`${profile.employee_code}-${profile.full_name}`); const stamp = new Date().toISOString().replace(/[:.]/g, '-'); const uploaded: { path: string; photo: File }[] = [];
-    for (const photo of photos) { const path = `${vietnamDate()}/${person}/${action}/${stamp}-${crypto.randomUUID()}.webp`; const upload = await db.storage.from('attendance-proof').upload(path, photo, { contentType: photo.type, upsert: false }); if (upload.error) throw upload.error; uploaded.push({ path, photo }); }
-    const record = await db.from('work_session_photos').insert(uploaded.map((photo) => ({ work_session_id: session.id, action, storage_path: photo.path, mime_type: photo.photo.type, bytes: photo.photo.size, latitude, longitude }))); if (record.error) throw record.error;
-    return NextResponse.json({ session, photoCount: uploaded.length });
-  } catch (caught) { return NextResponse.json({ error: { message: caught instanceof Error ? caught.message : 'Không thể chấm công.' } }, { status: 400 }); }
+    const actor = await getCurrentUserContext();
+    if (!canPerform(actor.role, 'cham_cong_hom_nay')) return NextResponse.json({ error: { message: 'Bạn không có quyền chấm công.' } }, { status: 403 });
+    const form = await request.formData(), action = form.get('action'), requestId = form.get('requestId');
+    if (typeof requestId !== 'string' || !uuid.test(requestId)) throw new Error('Hãy tải lại trang để cập nhật chấm công.');
+    const photos = form.getAll('photos').filter((item): item is File => item instanceof File && item.size > 0);
+    const latitude = coordinate(form.get('latitude')), longitude = coordinate(form.get('longitude'));
+    if (action !== 'in' && action !== 'out') throw new Error('Thao tác không hợp lệ.');
+    if (!photos.length || photos.length > 5 || photos.some(photo => photo.size > 200_000 || !['image/jpeg', 'image/webp'].includes(photo.type))) throw new Error('Chọn từ 1 đến 5 ảnh JPG/WebP đã nén, mỗi ảnh tối đa 200 KB.');
+    if (action === 'in' && (latitude === null || longitude === null || Math.abs(latitude) > 90 || Math.abs(longitude) > 180)) throw new Error('Hãy cấp quyền GPS khi vào ca.');
+    const db = createServiceRoleClient();
+    const plan = await operatingPlanQuery(db, 'id').maybeSingle();
+    if (plan.error) throw plan.error;
+    const descriptors = await Promise.all(photos.map(async (photo, index) => ({
+      path: `${actor.userId}/${requestId}/${index}-${createHash('sha256').update(Buffer.from(await photo.arrayBuffer())).digest('hex')}.${photo.type === 'image/jpeg' ? 'jpg' : 'webp'}`,
+      mime_type: photo.type, bytes: photo.size,
+    })));
+    const fingerprint = createHash('sha256').update(JSON.stringify({ action, descriptors })).digest('hex');
+    const prepared = await db.rpc('prepare_attendance_request', {
+      p_id: requestId, p_actor: actor.userId, p_action: action, p_fingerprint: fingerprint, p_plan: plan.data?.id ?? null,
+      p_photos: descriptors, p_latitude: latitude, p_longitude: longitude, p_expected_session: form.get('sessionId') || null,
+    });
+    if (prepared.error) throw prepared.error;
+    if (prepared.data.result) return NextResponse.json(prepared.data.result);
+    // Retry uses immutable paths; an interrupted upload cannot overwrite evidence.
+    for (let offset = 0; offset < photos.length; offset += 2) {
+      await Promise.all(photos.slice(offset, offset + 2).map(async (photo, index) => {
+        const descriptor = descriptors[offset + index];
+        const uploaded = await db.storage.from('attendance-proof').upload(descriptor.path, photo, { contentType: photo.type, upsert: false });
+        if (uploaded.error && !['409', 'Duplicate'].includes(String(uploaded.error.statusCode)) && !uploaded.error.message.toLowerCase().includes('already exists')) throw uploaded.error;
+      }));
+    }
+    const committed = await db.rpc('commit_attendance_request', { p_id: requestId, p_actor: actor.userId });
+    if (committed.error) throw committed.error;
+    return NextResponse.json(committed.data);
+  } catch (error) { return failure(error); }
+}
+
+function failure(error: unknown) {
+  const message = error instanceof Error ? error.message : String((error as { message?: string })?.message ?? '');
+  const known = message.includes('GPS_REQUIRED') ? 'Hãy cấp quyền GPS khi vào ca.'
+    : message.includes('ATTENDANCE_CHANGED') ? 'Phiên làm việc đã thay đổi. Hãy tải lại danh sách trước khi thao tác.'
+      : message.includes('PHOTO_NOT_READY') ? 'Ảnh chưa lưu đủ. Hãy giữ ảnh đã chọn và thử lại.'
+        : message.includes('IDEMPOTENCY_CONFLICT') ? 'Ảnh đã thay đổi. Hãy chọn lại ảnh và thử lại.' : null;
+  console.error('Attendance request failed', { code: (error as { code?: string })?.code });
+  return NextResponse.json({ error: { message: error instanceof UnauthenticatedError ? 'Đăng nhập lại.' : known ?? (error instanceof Error ? error.message : 'Chưa xác nhận chấm công. Hãy giữ ảnh và thử lại.') } }, { status: error instanceof UnauthenticatedError ? 401 : 400 });
 }
