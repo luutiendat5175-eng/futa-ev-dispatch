@@ -1,4 +1,5 @@
 'use client';
+import { readApiJson } from '@/shared/http/readApiJson';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { authFetch } from '@/infrastructure/auth/authFetch';
 import { confirmationId, forgetReceipt, photoKey, readReceipt, writeReceipt } from './earlyPhotoStorage';
@@ -41,7 +42,7 @@ export function useEarlyPhotoUpload(scope: string, taskId: string, status: strin
               const response = pollId
                 ? await authFetch(`/api/v1/tasks/${taskId}/photos?uploadId=${encodeURIComponent(pollId)}`, { cache: 'no-store' })
                 : await authFetch(`/api/v1/tasks/${taskId}/photos`, { method: 'POST', body });
-              const data = await response.json();
+              const data = await readApiJson(response);
               if (!response.ok) throw new Error(data.error?.message ?? 'Chưa tải được ảnh. Hãy thử lại.');
               if (data.ready && data.uploadId) { await writeReceipt(receiptKey, data.uploadId); return data.uploadId as string; }
               pollId = data.retry ? undefined : data.uploadId;

@@ -1,4 +1,5 @@
 'use client';
+import { readApiJson } from '@/shared/http/readApiJson';
 import { useMemo, useState, type FormEvent } from 'react';
 import { authFetch } from '@/infrastructure/auth/authFetch';
 
@@ -14,7 +15,7 @@ export function MistakenReceivingReset({ tasks, onSaved }: { tasks: Task[]; onSa
     try {
       const response = await authFetch(`/api/v1/tasks/${selected.id}/rollback`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode: 'cancel_mistaken', targetStatus: 'chua_sac', updatedAt: selected.updatedAt, note: note.trim() }) });
-      const data = await response.json();
+      const data = await readApiJson(response);
       if (!response.ok) throw new Error(data.error?.message ?? 'Chưa hủy được lượt nhận.');
       setId(''); setNote(''); setNotice('Đã hủy lượt nhận nhầm, không cộng chuyến. Ảnh và lịch sử vẫn được giữ.');
       onSaved();

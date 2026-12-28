@@ -23,6 +23,8 @@ const overrides={'@/infrastructure/supabase/server':{createServiceRoleClient:()=
  db=database({vehicles:vehicleRows});
  const vehicles=loadTs('src/app/api/v1/vehicles/route.ts',overrides);
  assert.equal((await(await vehicles.GET()).json()).vehicles.length,1505);
+ actor.role='lai_xe'; assert.equal((await vehicles.GET()).status,403,'Driver cannot download the master QR fleet');
+ const history=loadTs('src/app/api/v1/task-history/route.ts',overrides);assert.equal((await history.GET(new Request('http://local/history?all=1'))).status,403,'Driver cannot export history by calling the API');
  actor.role='admin';
  const endpoint={route_code:'48',route_name:'Route',route_end_name:'End',charging_station_id:'station-A',overnight_depot_id:'new-depot',depots:{name:'New depot'},charging_stations:{name:'Station'}};
  const schedule={id:'schedule',vehicle_id:'vehicle',earliest_departure_at:'2026-12-28T22:00:00Z',lct_at:'2026-12-28T20:00:00Z',roster_sequence:1,plan_route_end_id:'end',plan_route_ends:endpoint,vehicles:{license_plate:'TEST'}};

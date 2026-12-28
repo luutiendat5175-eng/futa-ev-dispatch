@@ -1,4 +1,5 @@
 'use client';
+import { readApiJson } from '@/shared/http/readApiJson';
 import type { TaskRouting } from '@/domain/operating-plans/routing';
 
 
@@ -84,7 +85,7 @@ function ReceivingControlForm({ row, onSaved }: { row: RosterVehicle; onSaved: (
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ locked, note, updatedAt: original?.updatedAt ?? null }),
       });
-      const data = await response.json();
+      const data = await readApiJson(response);
       if (!response.ok) throw new Error(data.error?.message ?? 'Chưa lưu được thay đổi.');
       onSaved(data.control);
     } catch (caught) {

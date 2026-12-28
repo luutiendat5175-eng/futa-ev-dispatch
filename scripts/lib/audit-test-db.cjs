@@ -23,6 +23,8 @@ async function createAuditTestDb(pg=new PGlite(), atomicRelease=false) {
  await pg.exec('grant execute on all functions in schema public to anon,authenticated,service_role; grant select on all tables in schema public,storage to authenticated;');
  if(atomicRelease) await pg.exec(fs.readFileSync('supabase/releases/20261228_audit_fixes.sql','utf8'));
  else for(const name of ['202612280001_audit_security_boundaries.sql','202612280002_atomic_attendance.sql','202612280003_scoped_map_events.sql','202612280004_attendance_read_scope.sql','202612280005_history_query_scope.sql'])await pg.exec(migration(name));
+ await pg.exec(migration('202612290001_dated_roster_receipt_guard.sql'));
+ await pg.exec(migration('202612290002_shift_report_evening_date.sql'));
  return pg;
 }
 module.exports={createAuditTestDb};

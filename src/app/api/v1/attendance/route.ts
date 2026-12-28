@@ -5,6 +5,7 @@ import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/au
 import { loadAttendanceReport } from '@/infrastructure/operating-plans/attendanceReport';
 import { operatingPlanQuery } from '@/infrastructure/operating-plans/currentPlan';
 import { canPerform } from '@/shared/permissions/permissionMatrix';
+import { operationError } from '@/shared/errors/operationError';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const coordinate = (value: FormDataEntryValue | null) => typeof value === 'string' && value.trim() && Number.isFinite(Number(value)) ? Number(value) : null;
@@ -63,5 +64,7 @@ function failure(error: unknown) {
       : message.includes('PHOTO_NOT_READY') ? 'Ảnh chưa lưu đủ. Hãy giữ ảnh đã chọn và thử lại.'
         : message.includes('IDEMPOTENCY_CONFLICT') ? 'Ảnh đã thay đổi. Hãy chọn lại ảnh và thử lại.' : null;
   console.error('Attendance request failed', { code: (error as { code?: string })?.code });
-  return NextResponse.json({ error: { message: error instanceof UnauthenticatedError ? 'Đăng nhập lại.' : known ?? (error instanceof Error ? error.message : 'Chưa xác nhận chấm công. Hãy giữ ảnh và thử lại.') } }, { status: error instanceof UnauthenticatedError ? 401 : 400 });
+  const detail = operationError(error, 'Chưa xác nhận chấm công. Hãy giữ ảnh đã chọn và thử lại.');
+  const inputMessage = error instanceof Error && /^(Hãy |Chọn |Thao tác )/.test(error.message) ? error.message : null;
+  return NextResponse.json({ error: { code: detail.code, message: error instanceof UnauthenticatedError ? 'Đăng nhập lại.' : known ?? inputMessage ?? detail.message } }, { status: error instanceof UnauthenticatedError ? 401 : known || inputMessage ? 400 : detail.status });
 }

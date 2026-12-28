@@ -1,5 +1,6 @@
 'use client';
 
+import { readApiJson } from '@/shared/http/readApiJson';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { authFetch } from '@/infrastructure/auth/authFetch';
 import { downloadWorkbook } from '@/shared/spreadsheets/downloadWorkbook';
@@ -15,7 +16,7 @@ type ImportPreview = { token: string; number: number; unchanged: boolean; rowCou
 type Library = { scenarios: Scenario[]; nextNumber: number; canApply: boolean; canChooseFlow?: boolean; plan: { service_date: string; operating_config_id: string; version?: number } | null; current: { scenario_id: string; scenario_revision: number } | null };
 async function readPlans(date = ''): Promise<Library> {
   const response = await authFetch('/api/v1/operating-plans' + (date ? '?serviceDate=' + date : ''));
-  const data = await response.json();
+  const data = await readApiJson(response);
   if (!response.ok) throw new Error(data.error?.message ?? 'Không tải được phương án.');
   return data;
 }
@@ -67,7 +68,7 @@ export function PlanManagement({ onManual }: { onManual?: () => void }) {
     form.set('scenarioId', target === 'new' ? '' : target);
     try {
       const response = await authFetch('/api/v1/import/routes', { method: 'POST', body: form });
-      const body = await response.json();
+      const body = await readApiJson(response);
       if (!response.ok) throw new Error([body.error?.message, ...(body.error?.details ?? [])].filter(Boolean).join(' '));
       pendingFile.current = form; setImportPreview(body);
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Không đọc được file PA.'); }
@@ -79,7 +80,7 @@ export function PlanManagement({ onManual }: { onManual?: () => void }) {
     pendingFile.current.set('confirm', 'true'); pendingFile.current.set('token', importPreview.token);
     try {
       const response = await authFetch('/api/v1/import/routes', { method: 'POST', body: pendingFile.current });
-      const body = await response.json();
+      const body = await readApiJson(response);
       if (!response.ok) throw new Error(body.error?.message ?? 'Chưa lưu được PA.');
       const fresh = await readPlans(serviceDate); setData(fresh);
       setSelected(body.scenarioId); setTarget(body.scenarioId);
@@ -95,7 +96,7 @@ export function PlanManagement({ onManual }: { onManual?: () => void }) {
     try {
       const response = await authFetch('/api/v1/operating-plans', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, scenarioId: source.id, configId: source.config_id, serviceDate, token: preview?.token }) });
-      const body = await response.json();
+      const body = await readApiJson(response);
       if (!response.ok) { setPreview(null); throw new Error([body.error?.message, ...(body.error?.details ?? [])].filter(Boolean).join(' ')); }
       if (action === 'preview' || action === 'baseline-preview') setPreview(body);
       else { setPreview(null); setNotice(action === 'baseline-distances' ? body.message : action === 'baseline-apply' ? 'Đã cập nhật bãi gốc theo PA1 cho ngày ' + serviceDate + '. Giữ nguyên trạm sạc và lịch sử chuyến.' : 'Đã áp dụng PA' + source.number + ' cho ngày ' + serviceDate + '.'); setData(await readPlans(serviceDate)); window.dispatchEvent(new Event('dispatch-tasks-refresh')); }
@@ -112,7 +113,7 @@ export function PlanManagement({ onManual }: { onManual?: () => void }) {
     try {
       const response = await authFetch('/api/v1/operating-plans/dispatch', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, scenarioId: chosen.id, configId: chosen.config_id, serviceDate }) });
-      const body = await response.json();
+      const body = await readApiJson(response);
       if (!response.ok) throw new Error(body.error?.message ?? 'Chưa tính được cự ly.');
       setNotice(body.message); setData(await readPlans(serviceDate));
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Chưa tính được cự ly.'); }

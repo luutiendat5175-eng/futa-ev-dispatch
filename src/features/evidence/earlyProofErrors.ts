@@ -1,5 +1,8 @@
 export function earlyProofError(message: string, code?: string) {
-  if (code === 'PGRST202' || code === '42P01' || code === '42883') return { code: 'MIGRATION_REQUIRED', message: 'Admin cần chạy migration 202612160003 để kích hoạt kiểm soát thao tác ảnh.', status: 503 };
+  if (message.includes('TASK_SHIFT_NOT_ACTIVE')) return { code: 'TASK_SHIFT_NOT_ACTIVE', message: 'Xe thuộc ca khác ngày đang vận hành. Chọn ca hiện tại để nhận xe; ca cũ hoặc ca mới chỉ dùng để xem.', status: 409 };
+  if (message.includes('TASK_STATION_FORBIDDEN') || message.includes('TASK_STATION_NOT_ASSIGNED')) return { code: 'FORBIDDEN', message: 'Xe không thuộc trạm được phân công. Liên hệ admin kiểm tra phân công trạm.', status: 403 };
+  if (message.includes('PHOTO_REQUIRED')) return { code: 'PHOTO_REQUIRED', message: 'Chọn từ 1 đến 5 ảnh trước khi xác nhận.', status: 400 };
+  if (code === 'PGRST202' || code === '42P01' || code === '42883') return { code: 'MIGRATION_REQUIRED', message: 'Hệ thống chưa cập nhật đủ cấu trúc dữ liệu. Admin cần kiểm tra migration của bản đang triển khai.', status: 503 };
   if (message.includes('PHOTO_OPERATION_PENDING')) return { code: 'PHOTO_OPERATION_PENDING', message: 'Bạn còn một xe đang chờ xác nhận. Hãy hoàn tất hoặc hủy bước chuẩn bị của xe đó trước.', status: 409 };
   if (message.includes('PHOTO_OPERATION_CLOSED')) return { code: 'PHOTO_OPERATION_CLOSED', message: 'Bước chuẩn bị này đã đóng. Hãy đồng bộ và chọn lại xe; ảnh cũ vẫn được giữ.', status: 409 };
   if (message.includes('TASK_INVALID_TRANSITION')) return { code: 'STATE_CHANGED', message: 'Xe đã đổi trạng thái trên thiết bị khác. Ảnh được giữ để đối soát; hãy đồng bộ lại danh sách.', status: 409 };

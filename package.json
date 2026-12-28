@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:audit": "node scripts/test-audit-database.cjs && node scripts/test-audit-apis.cjs && node scripts/test-auth-read-cache.cjs && node scripts/test-operating-plan-workbooks.cjs && node scripts/test-numbered-scenario-import.cjs",
+    "test:audit": "node scripts/test-audit-database.cjs && node scripts/test-audit-apis.cjs && node scripts/test-roster-date-view.cjs && node scripts/test-auth-read-cache.cjs && node scripts/test-operating-plan-workbooks.cjs && node scripts/test-numbered-scenario-import.cjs",
     "test:audit:load": "node scripts/run-audit-load.cjs",
     "delete-oldest-photos": "node --env-file=.env.local scripts/delete-oldest-photos.mjs"
   },

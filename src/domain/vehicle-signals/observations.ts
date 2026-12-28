@@ -22,7 +22,8 @@ export function sourceTime(value: unknown): string | null {
 }
 
 export function inOperatingNight(value: string, serviceDate: string) {
-  const upper = Date.parse(`${serviceDate}T12:00:00+07:00`);
+  // The roster is named for the evening, not the following morning.
+  const upper = Date.parse(`${serviceDate}T12:00:00+07:00`) + 86400000;
   const time = Date.parse(value);
   return time >= upper - 86400000 && time < upper;
 }

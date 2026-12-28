@@ -1,4 +1,5 @@
 'use client';
+import { readApiJson } from '@/shared/http/readApiJson';
 import { useEffect, useRef, useState } from 'react';
 import type { UserRole } from '@/domain/task/taskStateMachine';
 import { authFetch } from '@/infrastructure/auth/authFetch';
@@ -80,7 +81,7 @@ export function TaskProofAction({ routing, taskId, status, assignedUserId, actor
       const uploadIds = [...new Set(await early.ensureUploaded())], requestId = await early.getRequestId(uploadIds);
       setMessage('Ảnh đã tải xong. Đang xác nhận thao tác…');
       const response = await authFetch(`/api/v1/tasks/${taskId}/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedStatus: status, nextStatus: next.status, uploadIds, requestId, operationId }) });
-      const data = await response.json();
+      const data = await readApiJson(response);
       if (!response.ok) {
         if (data.error?.code === 'PHOTO_NOT_READY') await early.forgetStaleReceipts();
         if (data.error?.code === 'STATE_CHANGED' || data.error?.code === 'TASK_RECEIVING_LOCKED') window.dispatchEvent(new Event('dispatch-tasks-refresh'));
@@ -98,9 +99,9 @@ export function TaskProofAction({ routing, taskId, status, assignedUserId, actor
     setBusy(true);
     try {
       const response = await authFetch(`/api/v1/tasks/${taskId}/rollback`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targetStatus: rollback }) });
-      const data = await response.json(); setMessage(response.ok ? 'Đã rollback, giữ nguyên ảnh và lịch sử.' : data.error?.message); await onSuccess?.();
+      const data = await readApiJson(response); if (!response.ok) throw new Error(data.error?.message ?? 'Chưa sửa được trạng thái xe.'); setMessage('Đã rollback, giữ nguyên ảnh và lịch sử.'); await onSuccess?.();
       if (response.ok) window.dispatchEvent(new Event('dispatch-tasks-refresh'));
-    } finally { setBusy(false); }
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Chưa sửa được trạng thái. Hãy kiểm tra lại lịch sử xe.'); } finally { setBusy(false); }
   }
   if (!actor) return <span className="task-note">Đang xác minh phiên…</span>;
   return <div className={`task-action ${styles.action}`} id={`task-proof-${taskId}`}>

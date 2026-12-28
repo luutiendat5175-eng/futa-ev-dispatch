@@ -3,6 +3,8 @@ import { parseDutyRosterSheet } from '@/domain/schedule/parseDutyRosterSheet';
 import { createClient, createServiceRoleClient, createUserAccessTokenClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 import { canPerform } from '@/shared/permissions/permissionMatrix';
+import { importVisibility } from '@/domain/operating-plans/viewContext';
+import { operationError } from '@/shared/errors/operationError';
 
 type Vehicle = { id: string; license_plate: string; vehicle_type_code: string | null };
 type RouteEnd = { id: string; route_end_name: string; route_end_key: string; mobilization_minutes: number; buffer_minutes: number };
@@ -159,11 +161,11 @@ export async function POST(request: NextRequest) {
         EMPTY_ROUTE_ROSTER: 'Bảng tài không có xe hợp lệ để tạo task.',
         DAILY_PLAN_LOCKED: 'Kế hoạch ngày này đã khóa; chỉ admin mới có thể mở khóa hoặc đồng bộ lại.',
       };
-      return NextResponse.json({ error: { message: known[replaceError.message] ?? `Không thể import tuyến ${parsed.header.mst}: ${replaceError.message}` } }, { status: 409 });
+      const detail = operationError(replaceError, `Chưa xác nhận được import tuyến ${parsed.header.mst}. Kiểm tra Bảng tài của ngày đã chọn trước khi gửi lại.`);
+      return NextResponse.json({ error: { ...detail, message: known[replaceError.message] ?? detail.message } }, { status: detail.status });
     }
-    const shiftStart = new Date(`${serviceDate}T00:00:00+07:00`);
-    shiftStart.setUTCDate(shiftStart.getUTCDate() - 1);
-    return NextResponse.json({ serviceDate, dateInFile, routeCode: parsed.header.mst, rowsRead: parsed.trips.length, vehicles: reduced.size, tasksGenerated: generated, addedVehicles: missingVehicles, message: `Đã import tuyến ${parsed.header.mst} cho ngày vận doanh ${serviceDate}. Ca làm việc là từ 18:00 ngày ${shiftStart.toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' })} đến 06:00 ${serviceDate}. Các tuyến khác của ngày này được giữ nguyên.` });
+    const visibility = importVisibility(serviceDate);
+    return NextResponse.json({ serviceDate, dateInFile, routeCode: parsed.header.mst, rowsRead: parsed.trips.length, vehicles: reduced.size, tasksGenerated: generated, addedVehicles: missingVehicles, visibility, message: `Đã import tuyến ${parsed.header.mst}. ${visibility.message} Các tuyến khác của ngày này được giữ nguyên.` });
   } catch (error) {
     const status = error instanceof UnauthenticatedError ? 401 : 400;
     return NextResponse.json({ error: { message: error instanceof UnauthenticatedError ? 'Bạn cần đăng nhập lại.' : error instanceof Error ? error.message : 'Import bảng tài thất bại.' } }, { status });

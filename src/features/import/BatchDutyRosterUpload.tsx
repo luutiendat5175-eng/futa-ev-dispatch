@@ -7,6 +7,9 @@ import {
   type BatchDutyRosterFile,
 } from "@/domain/schedule/batchDutyRoster";
 import { authFetch } from "@/infrastructure/auth/authFetch";
+import { currentOperatingDate } from '@/domain/operating-plans/routing';
+import { displayServiceDate } from '@/domain/operating-plans/viewContext';
+import { readApiJson } from '@/shared/http/readApiJson';
 type Pending = { licensePlate: string; vehicleTypeCode: string };
 type ResultFile = {
   fileName: string;
@@ -16,9 +19,7 @@ type ResultFile = {
   status: string;
 };
 export function BatchDutyRosterUpload() {
-  const today = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Ho_Chi_Minh",
-    }).format(new Date()),
+  const today = currentOperatingDate(),
     [files, setFiles] = useState<File[]>([]),
     [date, setDate] = useState(today),
     [pending, setPending] = useState<Pending[]>([]),
@@ -28,6 +29,7 @@ export function BatchDutyRosterUpload() {
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
     [error, setError] = useState(false);
+  const [viewUrl, setViewUrl] = useState('');
   const preparedFiles = useRef(new WeakMap<File, BatchDutyRosterFile>());
   const send = async (mode: "preview" | "commit") => {
     if (!files.length || busy || (mode === "commit" && !ready)) return;
@@ -70,8 +72,7 @@ export function BatchDutyRosterUpload() {
       if (response.status === 413) {
         throw new Error("Dữ liệu bảng tài vượt giới hạn tải lên. Hãy giảm số file rồi đối soát lại.");
       }
-      const data = await response.json().catch(() => null);
-      if (!data) throw new Error(`Máy chủ không trả kết quả import (HTTP ${response.status}). Hãy thử lại.`);
+      const data = await readApiJson(response);
       setResults(data.files ?? []);
       if (data.needsVehicleConfirmation) {
         setPending(
@@ -87,6 +88,7 @@ export function BatchDutyRosterUpload() {
       } else if (response.ok) {
         setReady(mode === "preview");
         if (mode === "commit") {
+          setViewUrl(data.visibility?.viewUrl ?? `/roster?serviceDate=${encodeURIComponent(data.serviceDate ?? date)}`);
           setFiles([]);
           setPending([]);
           setReady(false);
@@ -109,6 +111,7 @@ export function BatchDutyRosterUpload() {
     setReady(false);
     setMessage("");
     setError(false);
+    setViewUrl('');
   };
   const choose = (selected: FileList | null) => {
     if (!selected) return;
@@ -172,6 +175,8 @@ export function BatchDutyRosterUpload() {
           {busy ? "Đang xử lý…" : "Kiểm tra và đối soát"}
         </button>
       </form>
+      <small>Ca mặc định {displayServiceDate(today)} · Đổi ngày ca lúc 8h. Ngày trong các file phải trùng ngày chọn.</small>
+      {viewUrl && <p><a href={viewUrl}>Xem Bảng tài ngày {displayServiceDate(date)}</a></p>}
       {files.length > 0 && (
         <section className="batch-file-list">
           <h3>Đã chọn {files.length} file</h3>

@@ -39,12 +39,16 @@ async function checkOverview() {
   const auth = { getCurrentUserContext: async () => ({ role, userId: driver }), UnauthenticatedError: class extends Error {} };
   const mockDb = { from(table) {
     if (table === 'daily_plans') {
-      const query = { select: () => query, order: () => query, limit: () => query, maybeSingle: () => ({ data: { id: 'plan' } }) };
+      const query = { select: () => query, eq: () => query, order: () => query, limit: () => query, maybeSingle: () => ({ data: { id: 'plan' } }) };
       return query;
     }
     if (table === 'employee_station_base_assignments') {
       let calls = 0;
       const query = { select: () => query, eq: () => ++calls === 2 ? { data: [{ charging_station_id: 'station' }] } : query };
+      return query;
+    }
+    if (table === 'plan_station_assignments') {
+      const query = { select: () => query, eq: () => query, then: resolve => Promise.resolve({ data: [] }).then(resolve) };
       return query;
     }
     assert.equal(table, 'dispatch_tasks');
@@ -64,6 +68,8 @@ async function checkOverview() {
   const { GET } = load('src/app/api/v1/dashboard/summary/route.ts', {
     '@/infrastructure/supabase/server': server, '@/infrastructure/vehicle-signals/data': helpers,
     '@/infrastructure/auth/getCurrentUserContext': auth,
+    '@/infrastructure/operating-plans/currentPlan': require('./lib/load-ts.cjs').loadTs('src/infrastructure/operating-plans/currentPlan.ts'),
+    '@/infrastructure/operating-plans/stationAccess': require('./lib/load-ts.cjs').loadTs('src/infrastructure/operating-plans/stationAccess.ts', { '@/infrastructure/supabase/server': server }),
   });
   const result = await (await GET()).json();
   assert.deepEqual(ranges, [[0, 999], [1000, 1999]]);

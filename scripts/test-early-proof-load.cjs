@@ -113,7 +113,7 @@ async function faults(){
   assert.equal(patched[0].status,'nhan_xe_dau_ben');assert.deepEqual(patched[0].vehicles,rows[0].vehicles);
   assert.equal(patchKnownTask(rows,{id:'unknown',status:'chua_sac'}),rows,'Unknown rows need a scoped point fetch');
   let [user]=await seed(1);const before=drive.size;interruptOnce=true;assert.equal((await upload(user)).status,502);const recovered=await upload(user);assert.equal(recovered.status,200);assert.equal(drive.size-before,1,'Interrupted upload must recover one Drive file');
-  const body=confirmBody([recovered.body.uploadId]);const first=await post(user.actor,user.task,'confirm',body);assert.equal(first.status,200);const replay=await post(user.actor,user.task,'confirm',{...body,requestId:randomUUID()});assert.equal(replay.status,200);assert.equal(first.body.event.id,replay.body.event.id);
+  const body=confirmBody([recovered.body.uploadId]);const first=await post(user.actor,user.task,'confirm',body);assert.equal(first.status,200,JSON.stringify(first.body));const replay=await post(user.actor,user.task,'confirm',{...body,requestId:randomUUID()});assert.equal(replay.status,200,JSON.stringify(replay.body));assert.equal(first.body.event.id,replay.body.event.id);
   await pg.query("update dispatch_tasks set status='chua_sac',assigned_profile_id=null,updated_at=updated_at+interval '1 second' where id=$1",[user.task]);
   assert.equal((await post(user.actor,user.task,'confirm',body)).status,409,'Old request must not report a new success after rollback to the source state');
   assert.equal((await post(user.actor,user.task,'confirm',{...body,requestId:randomUUID()})).status,409,'Old consumed photos cannot start a new operation after rollback');
@@ -357,7 +357,7 @@ async function vehicleSignalImports(){
 async function main(){
   await bootstrap();station=randomUUID();plan=randomUUID();
   await pg.query("insert into charging_stations(id,code,name,x,y) values($1,'TEST','TEST',1,1)",[station]);
-  await pg.query("insert into daily_plans(id,service_date,shift_started_at,shift_ends_at) values($1,'2099-01-01',now(),now()+interval '12 hours')",[plan]);
+  await pg.query("insert into daily_plans(id,service_date,shift_started_at,shift_ends_at) values($1,$2,now(),now()+interval '12 hours')",[plan,process.env.TEST_AUDIT_FIXES === '1' ? new Date(Date.now()-3600000).toISOString().slice(0,10) : '2099-01-01']);
   imports['@/features/evidence/earlyProofErrors']=load('src/features/evidence/earlyProofErrors.ts');
   const photos=load('src/app/api/v1/tasks/[taskId]/photos/route.ts'), confirm=load('src/app/api/v1/tasks/[taskId]/confirm/route.ts'), opRoute=load('src/app/api/v1/photo-operation/route.ts');
   const server=http.createServer((req,res)=>auth.run(req.headers['x-test-actor'],async()=>{
@@ -369,7 +369,10 @@ async function main(){
     if (process.argv.includes('--receiving-only')) {
       await vehicleReceivingControl();
     } else {
-      await faults(); await vehicleReceivingControl(); await vehicleSignals();
+      await faults(); await vehicleReceivingControl();
+      // Historical signal fixtures deliberately use 2099. They run separately;
+      // current-shift HTTP/load fixtures now enforce the real 08:00 boundary.
+      if (process.env.TEST_AUDIT_FIXES !== '1') await vehicleSignals();
       // This mode exercises receipts, evidence and capacity against the new PA
       // ledger. Spreadsheet/Sheets transport is a separate fixture suite.
       if (process.env.TEST_OPERATING_PLANS !== '1') await vehicleSignalImports();

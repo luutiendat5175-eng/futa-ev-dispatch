@@ -14,6 +14,11 @@ import type { CurrentUserContext } from '@/infrastructure/auth/getCurrentUserCon
 import type { VehicleReceivingControl } from '@/domain/task/vehicleReceivingControl';
 import { RosterVehicleDialog } from './RosterVehicleDialog';
 import styles from './DutyRosterBoard.module.css';
+import { currentOperatingDate } from '@/domain/operating-plans/routing';
+import { displayServiceDate } from '@/domain/operating-plans/viewContext';
+import { readApiJson } from '@/shared/http/readApiJson';
+
+type ViewContext = { operatingDate: string; viewDate: string; readOnly: boolean; reason?: string | null; message?: string | null; visibleVehicles?: number };
 
 type Row = {
   depotId: string | null;
@@ -75,11 +80,26 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
   const [chargingSyncedAt, setChargingSyncedAt] = useState<string | null>(null);
   const [handoverFeedActive, setHandoverFeedActive] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [viewDate, setViewDate] = useState<string | null>(null);
+  const [viewContext, setViewContext] = useState<ViewContext | null>(null);
   const [checking, setChecking] = useState<string | null>(null);
   const [signalError, setSignalError] = useState('');
   const reload = () => setRevision(value => value + 1);
+  useEffect(() => { setViewDate(new URL(window.location.href).searchParams.get('serviceDate') || ''); }, []);
+  const readOnly = viewContext?.readOnly === true;
+  const shownDate = viewContext?.viewDate || viewDate || currentOperatingDate();
+  function chooseDate(date: string) {
+    const url = new URL(window.location.href);
+    if (date) url.searchParams.set('serviceDate', date); else url.searchParams.delete('serviceDate');
+    window.history.replaceState(null, '', url);
+    setViewDate(date); setViewContext(null); setRoutes([]); setPlan(null); setSelectedSchedule(null);
+    setDepotFilter([]); setRouteFilter([]); setStationFilter([]); setLocationFilter([]); setExpandedGroup(null); setLoading(true); setError('');
+    setVehicleNotice(''); setSignalError('');
+    setRevision(value => value + 1);
+  }
 
   useEffect(() => {
+    if (viewDate === null) return;
     let active = true;
     let inFlight = false;
     const load = async () => {
@@ -87,18 +107,19 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
       inFlight = true;
       try {
         const [rosterResponse, actorResponse] = await Promise.all([
-          authFetch('/api/v1/dashboard/roster'), authFetch('/api/v1/me'),
+          authFetch(`/api/v1/dashboard/roster${viewDate ? `?serviceDate=${encodeURIComponent(viewDate)}` : ''}`), authFetch('/api/v1/me'),
         ]);
-        const roster = await rosterResponse.json();
+        const roster = await readApiJson(rosterResponse);
         if (!active) return;
         if (!rosterResponse.ok) throw new Error(roster.error?.message ?? 'Không tải được Bảng tài.');
         setRoutes(roster.routes ?? []);
         setPlan(roster.plan ?? null);
+        setViewContext(roster.context ?? null);
         setChargingSyncedAt(roster.chargingSyncedAt ?? null);
         setHandoverFeedActive(roster.handoverFeedActive === true);
         setControlAvailable(roster.receivingControlAvailable === true);
         if (actorResponse.ok) {
-          const actor = await actorResponse.json();
+          const actor = await readApiJson(actorResponse);
           if (active) setActor(actor);
         }
         setError('');
@@ -114,7 +135,7 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
     const timer = window.setInterval(onVisible, 180000 + Math.random() * 10000);
     document.addEventListener('visibilitychange', onVisible);
     return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
-  }, [revision]);
+  }, [revision, viewDate]);
 
   useEffect(() => {
     const refresh = () => setRevision(value => value + 1);
@@ -169,7 +190,7 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
   function vehicleLocation(row: Row) {
     const signals = row.signals;
     const soc = signals?.charging?.soc;
-    const canCheckDepot = row.location === 'Chưa nhận' && signals?.reportAt && row.taskId && row.depotId && (role === 'admin' || role === 'dieu_phoi');
+    const canCheckDepot = !readOnly && row.location === 'Chưa nhận' && signals?.reportAt && row.taskId && row.depotId && (role === 'admin' || role === 'dieu_phoi');
     const decision = signals?.depotDecision;
     return <>
       {soc == null || returned(row.location) || row.location === 'Đang trả xe' ? row.location : <b>{soc}%</b>}
@@ -224,6 +245,11 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
   return <section className="roster-panel">
     <div className="roster-heading">
       <h2>{view === 'balance' ? 'Cân đối xe theo vị trí' : 'Xem theo bảng tài'}</h2>
+      <div className={styles.dateControls}>
+        <label>Ngày Bảng tài <input type="date" aria-label="Ngày Bảng tài" value={shownDate} onChange={event => { if (event.target.value) chooseDate(event.target.value); }} /></label>
+        <button type="button" onClick={() => chooseDate('')}>Ca đang vận hành</button>
+        <span>{readOnly ? `Chỉ xem ca ${displayServiceDate(shownDate)} · Ca đang chạy: ${displayServiceDate(viewContext!.operatingDate)}` : `Ca ${displayServiceDate(shownDate)}`}</span>
+      </div>
       {view === 'roster' && chargingSyncedAt && <small className={styles.signalNote}>Đồng bộ pin FUTA EV lúc <time dateTime={chargingSyncedAt}>{formatUpdatedAt.format(new Date(chargingSyncedAt))}</time></small>}
       <p>{view === 'balance' ? 'Theo trạng thái, trạm sạc và bãi đỗ gốc. Mở từng thẻ để xem BSX, tuyến và đầu bến.' : handoverFeedActive ? 'Xe chưa nhận: vàng nếu đã báo hết ca, xám nếu chưa báo · Xanh lá: đã trả xe · Xanh dương: đang về sạc · Cam: đang trả xe.' : 'Vàng: chưa nhận · Xanh lá: đã trả xe · Xanh dương: đang về sạc · Cam: đang trả xe.'}</p>
       {routes.length > 0 && <div className={styles.multiFilters}>
@@ -233,10 +259,10 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
       </div>}
     </div>
     <DepotMultiFilter options={depots} selected={depotFilter} onChange={(ids) => { setDepotFilter(ids); setExpandedGroup(null); }} />
-    {view === 'roster' && (role === 'admin' || role === 'dieu_phoi') && plan && <VehicleSignalControls key={plan.id} plan={plan} reload={reload} />}
+    {!readOnly && view === 'roster' && (role === 'admin' || role === 'dieu_phoi') && plan && <VehicleSignalControls key={plan.id} plan={plan} reload={reload} />}
     {signalError && <p role="alert" className="dashboard-error">{signalError}</p>}
     {view === 'roster' && vehicleNotice && <p role="status" className={styles.vehicleNotice}>{vehicleNotice}</p>}
-    {view === 'roster' && actor && selectedRow?.taskId && selectedRow.taskStatus && (
+    {!readOnly && view === 'roster' && actor && selectedRow?.taskId && selectedRow.taskStatus && (
       <RosterVehicleDialog key={selectedRow.scheduleId} actor={actor} controlAvailable={controlAvailable}
         row={{ ...selectedRow, taskId: selectedRow.taskId, taskStatus: selectedRow.taskStatus }}
         onClose={() => setSelectedSchedule(null)} onControlChanged={control => updateReceivingControl(selectedRow, control)}
@@ -263,19 +289,19 @@ export function DutyRosterBoard({ query, view = 'roster' }: { query: string; vie
           </div>}
         </article>)}
       </div>
-      {!balanceGroups.length && !loading && <p className={styles.empty}>Không có xe phù hợp với bộ lọc hiện tại.</p>}
+      {!balanceGroups.length && !loading && !error && <p className={styles.empty}>{viewContext?.message || 'Không có xe phù hợp với bộ lọc hiện tại.'}</p>}
     </section>}
     {error && <p className="dashboard-error">{error}</p>}
     {view === 'roster' && (loading ? <p>Đang tải Bảng tài…</p> : <div className={styles.rosterScroll} role="region" aria-label="Bảng tài theo tuyến" tabIndex={0}>
       {filtered.map((route) => <section className={`route-table ${styles.routeTable}`} key={route.routeCode}><h3>Tuyến {route.routeCode}</h3>{route.ends.map((end, endIndex) => <div key={`${end.name}-${endIndex}`}><h4>{end.name}</h4><table><thead><tr><th>STT</th><th>Giờ XB</th><th>BSX</th><th>Ưu tiên</th><th>Trạm sạc</th><th>Vị trí hiện tại</th></tr></thead><tbody>{end.rows.map((row, index) => <tr key={row.scheduleId} className={rosterRowClass(row, handoverFeedActive)}><td>{row.sequence ?? index + 1}</td><td>{formatTime(row.departureAt)}</td><td>
-        {actor && row.taskId ? <button type="button" className={styles.plateButton} onClick={() => {
+        {!readOnly && actor && row.taskId ? <button type="button" className={styles.plateButton} onClick={() => {
           setVehicleNotice('');
           setSelectedSchedule(row.scheduleId);
         }}>{row.licensePlate}</button> : row.licensePlate}
         {row.receivingControl?.locked && <span className="visually-hidden">Xe đang khóa nhận</span>}
         {row.receivingControl?.note && <span className={styles.rosterReceivingNote}>{row.receivingControl.note}</span>}
       </td><td>Ưu tiên {row.priority}</td><td>{row.chargingStation}</td><td className={styles.signalCell}>{vehicleLocation(row)}</td></tr>)}</tbody></table></div>)}</section>)}
-      {!filtered.length && <p>Không có xe phù hợp với bộ lọc.</p>}
+      {!filtered.length && !error && <p role="status">{viewContext?.message || 'Không có xe phù hợp với bộ lọc. Hãy bỏ bớt điều kiện lọc để kiểm tra.'}</p>}
     </div>)}
     {view === 'roster' && buildAt && <small className={styles.signalNote}>Bản cập nhật <time dateTime={buildAt}>{formatUpdatedAt.format(new Date(buildAt))}</time>{buildVersion && ` · ${buildVersion}`}</small>}
   </section>;

@@ -6,7 +6,8 @@ export async function POST(request: Request, context: { params: Promise<{ taskId
   try {
     const started = performance.now(), actor = await getCurrentUserContext();
     if (actor.role !== 'lai_xe') return NextResponse.json({ error: { message: 'Chỉ lái xe được xác nhận.' } }, { status: 403 });
-    const body = await request.json(), uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+    const body = await request.json().catch(() => null), uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return NextResponse.json({ error: { code: 'INVALID_REQUEST', message: 'Thông tin xác nhận không hợp lệ. Hãy mở lại bước chuẩn bị của xe.' } }, { status: 400 });
     if (!uuid.test(body.operationId ?? '')) return NextResponse.json({ error: { code: 'RELOAD_REQUIRED', message: 'Hãy tải lại trang và mở bước chuẩn bị của xe trước khi xác nhận.' } }, { status: 409 });
     if (!uuid.test(body.requestId ?? '') || typeof body.expectedStatus !== 'string' || typeof body.nextStatus !== 'string' || !Array.isArray(body.uploadIds) || !body.uploadIds.length || body.uploadIds.length > 5 || body.uploadIds.some((id: unknown) => typeof id !== 'string' || !uuid.test(id)) || new Set(body.uploadIds).size !== body.uploadIds.length)
       return NextResponse.json({ error: { message: 'Thiếu mã ảnh hoặc mã xác nhận hợp lệ.' } }, { status: 400 });

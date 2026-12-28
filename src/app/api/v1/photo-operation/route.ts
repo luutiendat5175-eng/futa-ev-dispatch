@@ -10,7 +10,8 @@ async function handle(request: Request) {
     const db = createServiceRoleClient();
     let name = 'get_open_photo_operation', params: Record<string, unknown> = { p_actor_id: actor.userId };
     if (request.method !== 'GET') {
-      const body = await request.json();
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return NextResponse.json({ error: { code: 'INVALID_REQUEST', message: 'Thông tin xe chưa hợp lệ. Hãy tải lại danh sách và chọn xe.' } }, { status: 400 });
       if (request.method === 'DELETE') {
         if (!uuid.test(body.operationId ?? '')) return NextResponse.json({ error: { message: 'Thiếu mã thao tác.' } }, { status: 400 });
         name = 'cancel_photo_operation'; params = { ...params, p_operation_id: body.operationId };

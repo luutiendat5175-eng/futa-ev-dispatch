@@ -5,6 +5,8 @@ import { parseDutyRosterSheet } from '@/domain/schedule/parseDutyRosterSheet';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 import { createClient, createServiceRoleClient, createUserAccessTokenClient } from '@/infrastructure/supabase/server';
 import { canPerform } from '@/shared/permissions/permissionMatrix';
+import { importVisibility } from '@/domain/operating-plans/viewContext';
+import { operationError } from '@/shared/errors/operationError';
 
 type Plan = { id: string; status: string };
 type End = { id: string; route_code: string; route_end_key: string; route_end_name: string; mobilization_minutes: number; buffer_minutes: number };
@@ -199,13 +201,16 @@ export async function POST(request: Request) {
     const authorization = request.headers.get('authorization');
     const writer = authorization?.startsWith('Bearer ') ? createUserAccessTokenClient(authorization.slice(7)) : await createClient();
     const { data: result, error } = await writer.rpc('replace_route_rosters_batch', { p_daily_plan_id: plan.id, p_routes: routes });
-    if (error) return fail(`Không thể import hàng loạt: ${error.message}`, 409);
-    return NextResponse.json({ serviceDate, files: summaries, result, addedVehicles: missing, message: `Đã import ${routes.length} tuyến cho ngày ${serviceDate}.` });
+    if (error) { const detail = operationError(error, 'Chưa xác nhận được phiên import. Hãy kiểm tra Bảng tài của ngày đã chọn trước khi gửi lại.'); return NextResponse.json({ error: detail }, { status: detail.status }); }
+    const visibility = importVisibility(serviceDate);
+    return NextResponse.json({ serviceDate, files: summaries, result, addedVehicles: missing, visibility, message: `Đã import ${routes.length} tuyến. ${visibility.message}` });
   } catch (error) {
     if (error instanceof UnauthenticatedError) return fail('Bạn cần đăng nhập lại.', 401);
+    if (error instanceof SyntaxError) return fail('Nội dung phiên import chưa hợp lệ. Hãy giữ file, tải lại trang và đối soát lại.', 400);
     if (error instanceof Error) return fail(error.message, 400);
     const databaseError = error as { code?: string; message?: string };
     console.error('Batch roster import failed', { code: databaseError?.code });
-    return fail('Không thể xử lý bảng tài. Hãy thử lại.', 500);
+    const detail = operationError(error, 'Chưa xử lý được Bảng tài. Hãy giữ file và thử đối soát lại.');
+    return NextResponse.json({ error: detail }, { status: detail.status });
   }
 }

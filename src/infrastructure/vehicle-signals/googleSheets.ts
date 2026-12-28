@@ -3,6 +3,7 @@ import { createHash, sign } from 'node:crypto';
 import { inOperatingNight, plateKey, reportTimeHeadings, sourceTime, textKey, vehiclePlateHeadings } from '@/domain/vehicle-signals/observations';
 import { createServiceRoleClient } from '@/infrastructure/supabase/server';
 import { readSignalPages } from './data';
+import { currentOperatingDate } from '@/domain/operating-plans/routing';
 
 export class ShiftSheetError extends Error {}
 
@@ -50,7 +51,7 @@ export async function syncShiftSheet() {
   const config = configuration();
   const db = createServiceRoleClient();
   const now = Date.now();
-  const serviceDate = new Date(now + 19 * 3600000).toISOString().slice(0, 10);
+  const serviceDate = currentOperatingDate(new Date(now));
   const [plan, progress] = await Promise.all([
     db.from('daily_plans').select('id').eq('service_date', serviceDate).maybeSingle(),
     db.from('vehicle_shift_sheet_progress').select('next_row').eq('source_key', config.source).maybeSingle(),

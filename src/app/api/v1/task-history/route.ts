@@ -14,6 +14,7 @@ export async function GET(request: Request) {
   try {
     const actor = await getCurrentUserContext(), params = new URL(request.url).searchParams;
     const station = params.get('stationId'), all = params.get('all') === '1';
+    if (all && actor.role === 'lai_xe') return NextResponse.json({ error: { code: 'EXPORT_FORBIDDEN', message: 'Lái xe được xem lịch sử trong phạm vi công việc, không được xuất file.' } }, { status: 403 });
     if (station && !uuid.test(station)) throw new Error('Trạm lọc không hợp lệ.');
     const db = createServiceRoleClient(), events: { id: string; occurred_at: string }[] = [];
     let before: { id: string; occurred_at: string } | undefined, truncated = false;
@@ -27,7 +28,7 @@ export async function GET(request: Request) {
       if (rows.length < 1000) break;
       if (!all) { truncated = true; break; }
     } while (before);
-    return NextResponse.json({ events, canRollback: ['admin', 'dieu_phoi'].includes(actor.role), truncated });
+    return NextResponse.json({ events, canExport: actor.role !== 'lai_xe', canRollback: ['admin', 'dieu_phoi'].includes(actor.role), truncated });
   } catch (error) {
     return NextResponse.json({ error: { message: error instanceof UnauthenticatedError ? 'Bạn cần đăng nhập.' : error instanceof Error ? error.message : 'Không tải được lịch sử.' } }, { status: error instanceof UnauthenticatedError ? 401 : 400 });
   }

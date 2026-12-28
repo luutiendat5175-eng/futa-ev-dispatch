@@ -1,5 +1,6 @@
 'use client';
 
+import { readApiJson } from '@/shared/http/readApiJson';
 import { useState, type FormEvent } from 'react';
 import { authFetch } from '@/infrastructure/auth/authFetch';
 import styles from './DutyRosterBoard.module.css';
@@ -12,7 +13,7 @@ export async function updateVehicleSignal(input: object | FormData) {
   const response = await authFetch('/api/v1/vehicle-signals', input instanceof FormData
     ? { method: 'POST', body: input }
     : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
-  const result = await response.json();
+  const result = await readApiJson(response);
   if (!response.ok) throw new Error(result.error?.message ?? 'Chưa xử lý được dữ liệu.');
   return result;
 }

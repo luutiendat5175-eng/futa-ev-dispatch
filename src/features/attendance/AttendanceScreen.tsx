@@ -1,5 +1,6 @@
 'use client';
 
+import { readApiJson } from '@/shared/http/readApiJson';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { authFetch } from '@/infrastructure/auth/authFetch';
 import { useEvidencePreparation } from '@/features/evidence/useEvidencePreparation';
@@ -15,7 +16,7 @@ export function AttendanceScreen() {
   const [sessions, setSessions] = useState<Session[]>([]); const [actorName, setActorName] = useState(''); const [actorRole, setActorRole] = useState(''); const [q, setQ] = useState(''); const [notice, setNotice] = useState(''); const [busy, setBusy] = useState(false); const [photos, setPhotos] = useState<File[]>([]); const cameraInput = useRef<HTMLInputElement>(null); const uploadInput = useRef<HTMLInputElement>(null);
   const params = useMemo(() => { const value = new URLSearchParams(); if (q) value.set('q', q); if (serviceDate) value.set('serviceDate', serviceDate); return value; }, [q, serviceDate]);
   const load = useCallback(() => authFetch(`/api/v1/attendance?${params}`).then(async response => {
-    const data = await response.json();
+    const data = await readApiJson(response);
     if (!response.ok) throw new Error(data.error?.message ?? 'Không tải được chấm công.');
     setSessions(data.sessions ?? []); setActorName(data.actorName ?? ''); setActorRole(data.actorRole ?? '');
     setActive(data.activeSession ?? null);
@@ -37,7 +38,7 @@ export function AttendanceScreen() {
     setBusy(true); setNotice('');
     try {
       setNotice('Đang chuẩn bị ảnh…'); const { prepared, position } = await getPrepared();
-      const body = new FormData(); body.set('action', action); body.set('requestId', requestId.current ??= crypto.randomUUID()); if (active) body.set('sessionId', active.id); if (position) { body.set('latitude', String(position.coords.latitude)); body.set('longitude', String(position.coords.longitude)); } prepared.forEach((photo) => body.append('photos', photo)); const response = await authFetch('/api/v1/attendance', { method: 'POST', body }); const data = await response.json(); if (!response.ok) throw new Error(data.error?.message);
+      const body = new FormData(); body.set('action', action); body.set('requestId', requestId.current ??= crypto.randomUUID()); if (active) body.set('sessionId', active.id); if (position) { body.set('latitude', String(position.coords.latitude)); body.set('longitude', String(position.coords.longitude)); } prepared.forEach((photo) => body.append('photos', photo)); const response = await authFetch('/api/v1/attendance', { method: 'POST', body }); const data = await readApiJson(response); if (!response.ok) throw new Error(data.error?.message);
       setPhotos([]); setNotice(action === 'in' ? 'Đã vào ca.' : 'Đã ra ca.'); void load();
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Không thể chấm công.'); } finally { setBusy(false); }
   };
