@@ -3,7 +3,7 @@ import { createUserAccessTokenClient } from '@/infrastructure/supabase/server';
 import { getCurrentUserContext, UnauthenticatedError } from '@/infrastructure/auth/getCurrentUserContext';
 import { canPerform } from '@/shared/permissions/permissionMatrix';
 
-export async function POST(request: Request, context: RouteContext<'/api/v1/tasks/[taskId]/rollback'>) {
+export async function POST(request: Request, context: { params: Promise<{ taskId: string }> }) {
   try {
     const actor = await getCurrentUserContext();
     if (!canPerform(actor.role, 'rollback_trang_thai')) return NextResponse.json({ error: { code: 'FORBIDDEN', message: 'Chỉ admin hoặc điều phối được rollback task.' } }, { status: 403 });
